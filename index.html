@@ -107,6 +107,7 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
   </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script src="https://cdn.dashjs.org/latest/modern/umd/dash.all.min.js"></script>
 <script>
 "use strict";
 
@@ -171,6 +172,14 @@ function guessName(url) {
   } catch (e) {
     return url;
   }
+}
+
+function isDashUrl(url) {
+  return /\.mpd(\?|$)/i.test(url);
+}
+
+function isMixedContent(url) {
+  return location.protocol === "https:" && /^http:\/\//i.test(url);
 }
 
 function groupEntries(entries) {
@@ -310,6 +319,7 @@ function renderNow() {
 // ---------- playback ----------
 
 let hls = null;
+let dashPlayer = null;
 
 function attemptPlay() {
   // Android/desktop Chrome reject unmuted play() without a user gesture
@@ -350,10 +360,42 @@ function levelSupported(level) {
   return true;
 }
 
+function playDash(entry) {
+  if (typeof dashjs === "undefined") {
+    setStatus("DASH library failed to load — check connection and reload");
+    return;
+  }
+  dashPlayer = dashjs.MediaPlayer().create();
+  dashPlayer.initialize(els.video, entry.url, true);
+  dashPlayer.updateSettings({ streaming: { buffer: { fastSwitchEnabled: true } } });
+  dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, attemptPlay);
+  dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
+    const msg = e && e.error ? (e.error.message || e.error.code || "") : "";
+    if (/mediacapabilities|capabilit|codec|notsupported/i.test(String(msg))) {
+      setStatus("This DASH stream uses a codec this browser can't decode");
+    } else {
+      setStatus("DASH playback error" + (msg ? ": " + msg : ""));
+    }
+  });
+}
+
 function play(entry, idx) {
   state.current = idx;
   stopPlayback();
   els.video.removeAttribute("src");
+  if (isMixedContent(entry.url)) {
+    setStatus("Blocked: this page is HTTPS but the stream is HTTP (mixed content). Serve the page over HTTP (e.g. localhost) or use an HTTPS stream.");
+    renderNow();
+    return;
+  }
+  if (isDashUrl(entry.url)) {
+    playDash(entry);
+    els.stage.classList.add("playing");
+    pushRecent(entry);
+    renderList();
+    renderNow();
+    return;
+  }
   const isHls = /\.m3u8(\?|$)/i.test(entry.url);
   const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNative && typeof Hls !== "undefined") {
@@ -411,6 +453,7 @@ function play(entry, idx) {
 
 function stopPlayback() {
   if (hls) { hls.destroy(); hls = null; }
+  if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
   els.video.pause();
 }
 
