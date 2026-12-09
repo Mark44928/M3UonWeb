@@ -183,16 +183,31 @@ function groupEntries(entries) {
   return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
 }
 
+// ---------- safe storage (file:// on Android Chrome has an opaque origin;
+// localStorage access throws SecurityError there, which would kill the script) ----------
+
+function storageGet(key, fallback) {
+  try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* private mode / file:// */ }
+}
+
 // ---------- state ----------
+
+function parseJsonSafe(text, fallback) {
+  try { return JSON.parse(text); } catch (e) { return fallback; }
+}
 
 const state = {
   entries: [],
   current: -1,
-  favorites: new Set(JSON.parse(localStorage.getItem("m3u-favs") || "[]")),
-  recent: JSON.parse(localStorage.getItem("m3u-recent") || "[]"),
+  favorites: new Set(parseJsonSafe(storageGet("m3u-favs", "[]"), [])),
+  recent: parseJsonSafe(storageGet("m3u-recent", "[]"), []),
   filterText: "",
   filterGroup: "",
-  shuffle: false
+  shuffle: false,
+  interacted: false
 };
 
 const el = (id) => document.getElementById(id);
@@ -216,11 +231,11 @@ const els = {
 };
 
 function saveFavs() {
-  localStorage.setItem("m3u-favs", JSON.stringify([...state.favorites]));
+  storageSet("m3u-favs", JSON.stringify([...state.favorites]));
 }
 
 function saveRecent() {
-  localStorage.setItem("m3u-recent", JSON.stringify(state.recent.slice(0, 20)));
+  storageSet("m3u-recent", JSON.stringify(state.recent.slice(0, 20)));
 }
 
 function keyOf(entry) {
@@ -296,6 +311,26 @@ function renderNow() {
 
 let hls = null;
 
+function attemptPlay() {
+  // Android/desktop Chrome reject unmuted play() without a user gesture
+  // (NotAllowedError); muted play() is always allowed. Try unmuted first
+  // (we usually have a gesture from the click that triggered playback);
+  // on rejection, fall back to muted and unmute on the next tap anywhere.
+  if (state.interacted) els.video.muted = false;
+  const p = els.video.play();
+  if (!p || typeof p.catch !== "function") return;
+  p.catch((err) => {
+    if (err && err.name === "NotAllowedError") {
+      els.video.muted = true;
+      const retry = els.video.play();
+      if (retry && retry.catch) retry.catch(() => setStatus("Tap the video to start playback"));
+      setStatus("Tap anywhere to unmute");
+    } else {
+      setStatus("Could not start playback (format/CORS?)");
+    }
+  });
+}
+
 function play(entry, idx) {
   state.current = idx;
   stopPlayback();
@@ -306,19 +341,20 @@ function play(entry, idx) {
     hls = new Hls({ enableWorker: true });
     hls.loadSource(entry.url);
     hls.attachMedia(els.video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => els.video.play().catch(() => {}));
+    hls.on(Hls.Events.MANIFEST_PARSED, attemptPlay);
     hls.on(Hls.Events.ERROR, (_evt, data) => {
       if (data && data.fatal) setStatus("Stream error: " + (data.details || "fatal"));
     });
+  } else if (isHls && !canNative) {
+    setStatus("HLS library failed to load — check connection and reload");
   } else {
     els.video.src = entry.url;
-    els.video.play().catch(() => setStatus("Could not start playback (format/CORS?)"));
+    attemptPlay();
   }
   els.stage.classList.add("playing");
   pushRecent(entry);
   renderList();
   renderNow();
-  setStatus("");
 }
 
 function stopPlayback() {
@@ -382,6 +418,17 @@ async function loadFromUrl(url) {
 }
 
 // ---------- events ----------
+
+// First real tap/click anywhere: unmute a video that fell back to muted
+// playback (autoplay policy). Explicitly toggling the video's own mute
+// control afterwards is left to the native controls.
+document.addEventListener("pointerdown", () => {
+  state.interacted = true;
+  if (els.video.muted && !els.video.paused) {
+    els.video.muted = false;
+    if (els.status.textContent === "Tap anywhere to unmute") setStatus("");
+  }
+}, { passive: true });
 
 els.list.addEventListener("click", (ev) => {
   const star = ev.target.closest(".star");
@@ -499,6 +546,12 @@ https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_exam
 renderGroups();
 renderList();
 renderNow();
+
+// Service worker: only over http(s)/localhost in a secure context.
+// On file:// the origin is opaque and registration throws — guard it.
+if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 </script>
 </body>
 </html>
