@@ -215,6 +215,8 @@ function attemptPlay() {
       const retry = els.video.play();
       if (retry && retry.catch) retry.catch(() => setStatus("Tap the video to start playback"));
       setStatus("Tap anywhere to unmute");
+    } else if (err && err.name === "NotSupportedError") {
+      setStatus("Format not supported by this browser (codec/container) — try another channel");
     } else {
       setStatus("Could not start playback (format/CORS?)");
     }
@@ -420,16 +422,24 @@ document.addEventListener("keydown", (ev) => {
 });
 
 els.video.addEventListener("error", () => {
-  if (state.current >= 0) setStatus("Playback error — stream may be offline or CORS-blocked");
+  if (state.current < 0) return;
+  const code = els.video.error ? els.video.error.code : 0;
+  const hint = code === 2 ? "network error (offline/dead stream, or CORS blocked)"
+    : code === 4 ? "source not supported (codec/container, or CORS blocked)"
+    : code === 3 ? "decode error (corrupt stream)"
+    : code === 1 ? "playback aborted"
+    : "unknown error";
+  setStatus("Playback error: " + hint);
 });
 
-// Sample playlist button
+// Sample playlist button. TS + H.264/AAC only: fMP4/HEVC/AC-3 ladders
+// are rejected by Android Chrome's MSE (NotSupportedError).
 el("sample-btn").addEventListener("click", () => {
   const sample = `#EXTM3U
-#EXTINF:-1 tvg-id="test1" group-title="Test",Test Channel 1
-https://test-streams.mux.dev/x36xhzz/test.614.m3u8
-#EXTINF:-1 group-title="Test",Apple HLS Demo
-https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8`;
+#EXTINF:-1 tvg-id="bbb" group-title="Test",Big Buck Bunny (Mux)
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 group-title="Test",Apple BipBop (TS)
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
