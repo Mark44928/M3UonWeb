@@ -30,7 +30,7 @@ Or just open `index.html` directly — file loading and drag & drop work from `f
 
 ## Notes
 
-- **CORS:** many IPTV providers block cross-origin fetches and stream playback. The playlist still loads when opened as a file; streams that refuse CORS will show a playback error. Use a provider/relay that sends `Access-Control-Allow-Origin`, or a same-origin proxy.
+- **Mixed content / CORS:** an `https://` page cannot load `http://` streams directly (Chrome auto-upgrades domain URLs but hard-blocks IP-literal hosts, and never upgrades `fetch()`). The player now tries direct playback first, then automatically retries through a keyless CORS/mixed-content proxy (`proxy.cors.dev`, toggleable with the **Proxy** button, on by default). Proxied streams pass through that operator — fine for public streams, never for private/credentialed URLs. The playlist itself always loads when opened as a file.
 - **Privacy:** playlists and favorites stay in `localStorage` on this device. No analytics, no account.
 - **Installable:** manifest + service worker (stale-while-revalidate shell, like CalculaHTML). Bump `CACHE_NAME` in `sw.js` when shell files change.
 

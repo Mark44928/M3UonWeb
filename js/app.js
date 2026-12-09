@@ -71,6 +71,29 @@ function isMixedContent(url) {
   return location.protocol === "https:" && /^http:\/\//i.test(url);
 }
 
+// Mixed-content reality (Chrome): http:// video/audio/image subresources
+// are auto-upgraded to https:// -- EXCEPT IP-literal hosts, which are
+// hard-blocked. fetch()/XHR (playlists, hls.js segment fetches) are
+// blockable and never upgraded. So: try the URL as-is first (domain
+// http:// streams often just work via auto-upgrade), and only fall
+// back to a CORS/mixed-content proxy when direct playback fails.
+// Keyless public proxies (Exa-verified): cors.dev prefix, codetabs.
+const PROXIES = [
+  (u) => "https://proxy.cors.dev/" + u,
+  (u) => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
+];
+
+function proxify(url) {
+  return PROXIES[0](url);
+}
+
+function isIpLiteralUrl(url) {
+  try {
+    const h = new URL(url).hostname;
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith("[");
+  } catch (e) { return false; }
+}
+
 function exportM3U(entries) {
   const lines = ["#EXTM3U"];
   for (const e of entries) {
@@ -120,6 +143,8 @@ const state = {
   shuffle: false,
   interacted: false,
   autoSkip: true,
+  useProxy: storageGet("m3u-proxy", "1") !== "0",
+  _triedProxy: false,
   _favOnly: false,
   _recoverAt: 0,
   _skipChain: 0,
@@ -148,6 +173,7 @@ const els = {
   themeSel: el("theme-sel"),
   autoskipBtn: el("autoskip"),
   pipBtn: el("pip"),
+  proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
   recent: el("recent")
 };
@@ -289,26 +315,29 @@ function levelSupported(level) {
   return true;
 }
 
-function playDash(entry) {
+function playDash(entry, url) {
   if (typeof dashjs === "undefined") {
     setStatus("DASH library failed to load — check connection and reload");
     return;
   }
   dashPlayer = dashjs.MediaPlayer().create();
-  dashPlayer.initialize(els.video, entry.url, true);
+  dashPlayer.initialize(els.video, url, true);
   dashPlayer.updateSettings({ streaming: { buffer: { fastSwitchEnabled: true } } });
   dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, attemptPlay);
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
     const code = e && e.error ? e.error.code : "";
     const msg = e && e.error ? (e.error.message || "") : "";
     const errors = (typeof dashjs !== "undefined" && dashjs.MediaPlayer && dashjs.MediaPlayer.errors) || {};
+    const isLoadFailure = code === errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE ||
+               code === errors.MANIFEST_LOADER_PARSING_FAILURE_ERROR_CODE ||
+               code === errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE ||
+               /manifest|download|network/i.test(String(msg));
+    if (isLoadFailure && retryWithProxy(entry)) return;
     if (code === errors.MEDIASOURCE_TYPE_UNSUPPORTED_CODE ||
         code === errors.CAPABILITY_MEDIASOURCE_ERROR_CODE ||
         /capabilit|codec|notsupported/i.test(String(msg))) {
       failCurrent("This DASH stream uses a codec this browser can't decode");
-    } else if (code === errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE ||
-               code === errors.MANIFEST_LOADER_PARSING_FAILURE_ERROR_CODE ||
-               code === errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE) {
+    } else if (isLoadFailure) {
       failCurrent("DASH manifest failed to load (" + (msg || code) + ")");
     } else {
       failCurrent("DASH playback error" + (msg ? ": " + msg : ""));
@@ -316,18 +345,27 @@ function playDash(entry) {
   });
 }
 
-function play(entry, idx) {
+function retryWithProxy(entry) {
+  // One retry through the proxy when the direct URL is unreachable
+  // (mixed-content block, CORS, or IP-literal host). Direct first
+  // always: domain http:// streams auto-upgrade in Chrome anyway.
+  if (!state.useProxy || state._triedProxy) return false;
+  if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url)) return false;
+  state._triedProxy = true;
+  setStatus("Direct playback failed — retrying via proxy…");
+  play(entry, state.current, proxify(entry.url));
+  return true;
+}
+
+function play(entry, idx, urlOverride) {
   state.current = idx;
   state._recoverAt = 0;
+  if (!urlOverride) state._triedProxy = false;
+  const url = urlOverride || entry.url;
   stopPlayback();
   els.video.removeAttribute("src");
-  if (isMixedContent(entry.url)) {
-    setStatus("Blocked: this page is HTTPS but the stream is HTTP (mixed content). Serve the page over HTTP (e.g. localhost) or use an HTTPS stream.");
-    renderNow();
-    return;
-  }
-  if (isDashUrl(entry.url)) {
-    playDash(entry);
+  if (isDashUrl(url)) {
+    playDash(entry, url);
     els.stage.classList.add("playing");
     pushRecent(entry);
     renderList();
@@ -335,7 +373,7 @@ function play(entry, idx) {
     renderNow();
     return;
     }
-  const isHls = /\.m3u8(\?|$)/i.test(entry.url);
+  const isHls = /\.m3u8(\?|$)/i.test(url);
   const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNative && typeof Hls !== "undefined") {
     hls = new Hls({
@@ -345,7 +383,7 @@ function play(entry, idx) {
       maxBufferLength: 30,
       startLevel: -1
     });
-    hls.loadSource(entry.url);
+    hls.loadSource(url);
     hls.attachMedia(els.video);
     hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
       const levels = (data && data.levels) || [];
@@ -391,13 +429,14 @@ function play(entry, idx) {
           return;
         }
         // hls.js already exhausts its load retries before going fatal;
-        // restart loading once, then give up on this channel.
+        // restart loading once, then try the proxy, then give up.
         if (now - state._recoverAt > 5000) {
           state._recoverAt = now;
           setStatus("Retrying stream…");
           hls.startLoad();
           return;
         }
+        if (retryWithProxy(entry)) return;
         failCurrent("Stream unreachable: " + (details || "network error"));
         return;
       }
@@ -406,7 +445,7 @@ function play(entry, idx) {
   } else if (isHls && !canNative) {
     setStatus("HLS library failed to load — check connection and reload");
   } else {
-    els.video.src = entry.url;
+    els.video.src = url;
     attemptPlay();
   }
   els.stage.classList.add("playing");
@@ -562,14 +601,22 @@ function loadFromText(text, label) {
 
 async function loadFromUrl(url) {
   setStatus("Fetching…");
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const text = await res.text();
-    loadFromText(text, "Playlist");
-  } catch (err) {
-    setStatus("Fetch failed: " + err.message + " (CORS may block remote playlists — download and open as file instead)");
+  // fetch() is blockable mixed content: http:// from an https page always
+  // fails. Try direct, then proxied, before giving up.
+  const attempts = state.useProxy ? [url, proxify(url)] : [url];
+  let lastErr = null;
+  for (const target of attempts) {
+    try {
+      const res = await fetch(target);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      loadFromText(text, "Playlist");
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  setStatus("Fetch failed: " + (lastErr ? lastErr.message : "unknown") + " (CORS/mixed-content may block remote playlists — download and open as file instead)");
 }
 
 // ---------- events ----------
@@ -697,6 +744,8 @@ els.video.addEventListener("error", () => {
       return;
     }
   }
+  const entry = state.entries[state.current];
+  if (entry && (code === 2 || code === 4) && retryWithProxy(entry)) return;
   const hint = code === 2 ? "network error (offline/dead stream, or CORS blocked)"
     : code === 4 ? "source not supported (codec/container, or CORS blocked)"
     : code === 3 ? "decode error (corrupt stream)"
@@ -734,6 +783,18 @@ if (els.autoskipBtn) els.autoskipBtn.addEventListener("click", () => {
   els.autoskipBtn.textContent = state.autoSkip ? "⏭ Auto-skip on" : "⏭ Auto-skip";
 });
 if (els.autoskipBtn) els.autoskipBtn.classList.toggle("on", state.autoSkip);
+
+if (els.proxyBtn) els.proxyBtn.addEventListener("click", () => {
+  state.useProxy = !state.useProxy;
+  storageSet("m3u-proxy", state.useProxy ? "1" : "0");
+  els.proxyBtn.classList.toggle("on", state.useProxy);
+  els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
+  setStatus(state.useProxy ? "Proxy fallback on for blocked/CORS streams" : "Proxy fallback off — direct playback only");
+});
+if (els.proxyBtn) {
+  els.proxyBtn.classList.toggle("on", state.useProxy);
+  els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
+}
 
 if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
   if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }

@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent, proxify, isIpLiteralUrl };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent, proxify, isIpLiteralUrl } = fn();
 
 let passed = 0, failed = 0;
 function check(label, cond) {
@@ -58,7 +58,10 @@ check("group counts", grouped[0][1].length === 1 && grouped[2][1].length === 2);
 // DASH / mixed-content detection
 check("dash mpd", isDashUrl("http://x/manifest.mpd?token=1") === true);
 check("dash non-mpd", isDashUrl("http://x/stream.m3u8") === false);
-check("mixed http on https page flag", true); // location-dependent; covered by unit below
+check("proxy prefix", proxify("http://136.239.173.2:6610/a.mpd").startsWith("https://proxy.cors.dev/http://136.239.173.2:6610/a.mpd"));
+check("ip literal detected", isIpLiteralUrl("http://136.239.173.2:6610/a.mpd") === true);
+check("domain not ip literal", isIpLiteralUrl("https://example.com/a.m3u8") === false);
+check("ipv6 literal", isIpLiteralUrl("http://[2001:db8::1]/a.m3u8") === true);
 
 // export round-trip
 const exported = exportM3U(entries);
