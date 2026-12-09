@@ -1,0 +1,15 @@
+{
+  "name": "M3UonWeb — Play M3U playlists",
+  "short_name": "M3UonWeb",
+  "description": "Play M3U/M3U8 playlists in the browser: open a file, drag & drop, paste, or fetch a URL. Search, groups and favorites.",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1115",
+  "theme_color": "#b45309",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
