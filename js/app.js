@@ -223,6 +223,23 @@ function attemptPlay() {
   });
 }
 
+function levelSupported(level) {
+  // hls.js picks the first/highest rendition by default, which on low-end
+  // Android devices is often High@L4.x or AC-3 that MSE rejects outright
+  // (NotSupportedError). Probe the declared codecs before starting.
+  if (typeof MediaSource === "undefined" || !MediaSource.isTypeSupported) return true;
+  const codecs = [level.videoCodec, level.audioCodec].filter(Boolean).join(",");
+  if (!codecs) return true;
+  const video = level.videoCodec ? `video/mp4;codecs="${level.videoCodec}"` : "";
+  const audio = level.audioCodec ? `audio/mp4;codecs="${level.audioCodec}"` : "";
+  if (video && !MediaSource.isTypeSupported(video)) return false;
+  if (audio && !MediaSource.isTypeSupported(audio)) return false;
+  if (codecs.includes("ac-3") || codecs.includes("ec-3")) {
+    return MediaSource.isTypeSupported('audio/mp4;codecs="ac-3"') || MediaSource.isTypeSupported('audio/mp4;codecs="ec-3"');
+  }
+  return true;
+}
+
 function play(entry, idx) {
   state.current = idx;
   stopPlayback();
@@ -230,12 +247,45 @@ function play(entry, idx) {
   const isHls = /\.m3u8(\?|$)/i.test(entry.url);
   const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNative && typeof Hls !== "undefined") {
-    hls = new Hls({ enableWorker: true });
+    hls = new Hls({
+      enableWorker: true,
+      capLevelToPlayerSize: true,
+      ignoreDevicePixelRatio: true,
+      maxBufferLength: 30,
+      startLevel: -1
+    });
     hls.loadSource(entry.url);
     hls.attachMedia(els.video);
-    hls.on(Hls.Events.MANIFEST_PARSED, attemptPlay);
+    hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+      const levels = (data && data.levels) || [];
+      if (levels.length) {
+        // Start on the lowest rendition this device's MSE accepts;
+        // hls.js would otherwise pick one it may reject.
+        let start = levels.findIndex(levelSupported);
+        if (start < 0) start = 0;
+        hls.startLevel = start;
+        hls.currentLevel = start;
+      }
+      attemptPlay();
+    });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
-      if (data && data.fatal) setStatus("Stream error: " + (data.details || "fatal"));
+      if (!data || !data.fatal) return;
+      const type = data.type || "";
+      const details = data.details || "";
+      if (type === Hls.ErrorTypes.MEDIA_ERROR || details.includes("BUFFER")) {
+        // Codec rejected by this device: step down one rendition and retry
+        // instead of dying with a dead player.
+        const levels = hls.levels || [];
+        if (hls.currentLevel > 0) {
+          let next = hls.currentLevel - 1;
+          while (next > 0 && !levelSupported(levels[next])) next--;
+          hls.currentLevel = next;
+          hls.startLevel = next;
+          setStatus("Switching to a compatible quality level…");
+          return;
+        }
+      }
+      setStatus("Stream error: " + (details || "fatal"));
     });
   } else if (isHls && !canNative) {
     setStatus("HLS library failed to load — check connection and reload");
@@ -432,14 +482,15 @@ els.video.addEventListener("error", () => {
   setStatus("Playback error: " + hint);
 });
 
-// Sample playlist button. TS + H.264/AAC only: fMP4/HEVC/AC-3 ladders
-// are rejected by Android Chrome's MSE (NotSupportedError).
+// Sample playlist button. Single-rendition TS/working streams only:
+// multi-rendition ladders (Apple/Mux masters) and fMP4/HEVC/AC-3 variants
+// are rejected by low-end Android Chrome MSE (NotSupportedError).
 el("sample-btn").addEventListener("click", () => {
   const sample = `#EXTM3U
-#EXTINF:-1 tvg-id="bbb" group-title="Test",Big Buck Bunny (Mux)
-https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
-#EXTINF:-1 group-title="Test",Apple BipBop (TS)
-https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8`;
+#EXTINF:-1 group-title="Test",BipBop single rendition (JW)
+https://playertest.longtailvideo.com/adaptive/bipbop/gear4/prog_index.m3u8
+#EXTINF:-1 group-title="Test",Big Buck Bunny 240p (Mux)
+https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
