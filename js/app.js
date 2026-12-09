@@ -71,6 +71,19 @@ function isMixedContent(url) {
   return location.protocol === "https:" && /^http:\/\//i.test(url);
 }
 
+function exportM3U(entries) {
+  const lines = ["#EXTM3U"];
+  for (const e of entries) {
+    const attrs = [];
+    if (e.tvgId) attrs.push(`tvg-id="${e.tvgId}"`);
+    if (e.logo) attrs.push(`tvg-logo="${e.logo}"`);
+    if (e.group) attrs.push(`group-title="${e.group}"`);
+    lines.push(`#EXTINF:-1${attrs.length ? " " + attrs.join(" ") : ""},${e.name}`);
+    lines.push(e.url);
+  }
+  return lines.join("\n") + "\n";
+}
+
 function groupEntries(entries) {
   const map = new Map();
   for (const e of entries) {
@@ -105,7 +118,13 @@ const state = {
   filterText: "",
   filterGroup: "",
   shuffle: false,
-  interacted: false
+  interacted: false,
+  autoSkip: true,
+  _favOnly: false,
+  _recoverAt: 0,
+  _skipChain: 0,
+  _lastProgressAt: 0,
+  _lastTime: 0
 };
 
 const el = (id) => document.getElementById(id);
@@ -125,7 +144,12 @@ const els = {
   urlInput: el("url-input"),
   fileInput: el("file-input"),
   emptyState: el("empty-state"),
-  stage: el("stage")
+  stage: el("stage"),
+  themeSel: el("theme-sel"),
+  autoskipBtn: el("autoskip"),
+  pipBtn: el("pip"),
+  exportBtn: el("export-btn"),
+  recent: el("recent")
 };
 
 function saveFavs() {
@@ -190,6 +214,21 @@ function renderGroups() {
   els.groupFilter.innerHTML = `<option value="">All groups</option>` + groups.map((g) => `<option value="${escapeHtml(g)}"${g === cur ? " selected" : ""}>${escapeHtml(g)}</option>`).join("") + `<option value="__fav__"${cur === "__fav__" ? " selected" : ""}>★ Favorites</option>`;
 }
 
+function renderRecent() {
+  if (!els.recent) return;
+  const items = state.recent
+    .map((url) => state.entries.find((e) => e.url === url))
+    .filter(Boolean)
+    .slice(0, 8);
+  if (!items.length) { els.recent.innerHTML = ""; return; }
+  let html = `<div class="group-head">Recent</div>`;
+  for (const e of items) {
+    const idx = state.entries.indexOf(e);
+    html += `<button class="chan recent-chan" data-idx="${idx}"><span class="logo ph"></span><span class="chan-name">${escapeHtml(e.name)}</span></button>`;
+  }
+  els.recent.innerHTML = html;
+}
+
 function renderNow() {
   const e = state.entries[state.current];
   if (!e) {
@@ -203,6 +242,7 @@ function renderNow() {
   els.favBtn.disabled = false;
   els.favBtn.textContent = state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite";
   els.favBtn.classList.toggle("on", state.favorites.has(keyOf(e)));
+  updateMediaSession();
 }
 
 // ---------- playback ----------
@@ -259,17 +299,26 @@ function playDash(entry) {
   dashPlayer.updateSettings({ streaming: { buffer: { fastSwitchEnabled: true } } });
   dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, attemptPlay);
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
-    const msg = e && e.error ? (e.error.message || e.error.code || "") : "";
-    if (/mediacapabilities|capabilit|codec|notsupported/i.test(String(msg))) {
-      setStatus("This DASH stream uses a codec this browser can't decode");
+    const code = e && e.error ? e.error.code : "";
+    const msg = e && e.error ? (e.error.message || "") : "";
+    const errors = (typeof dashjs !== "undefined" && dashjs.MediaPlayer && dashjs.MediaPlayer.errors) || {};
+    if (code === errors.MEDIASOURCE_TYPE_UNSUPPORTED_CODE ||
+        code === errors.CAPABILITY_MEDIASOURCE_ERROR_CODE ||
+        /capabilit|codec|notsupported/i.test(String(msg))) {
+      failCurrent("This DASH stream uses a codec this browser can't decode");
+    } else if (code === errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE ||
+               code === errors.MANIFEST_LOADER_PARSING_FAILURE_ERROR_CODE ||
+               code === errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE) {
+      failCurrent("DASH manifest failed to load (" + (msg || code) + ")");
     } else {
-      setStatus("DASH playback error" + (msg ? ": " + msg : ""));
+      failCurrent("DASH playback error" + (msg ? ": " + msg : ""));
     }
   });
 }
 
 function play(entry, idx) {
   state.current = idx;
+  state._recoverAt = 0;
   stopPlayback();
   els.video.removeAttribute("src");
   if (isMixedContent(entry.url)) {
@@ -282,9 +331,10 @@ function play(entry, idx) {
     els.stage.classList.add("playing");
     pushRecent(entry);
     renderList();
+    renderRecent();
     renderNow();
     return;
-  }
+    }
   const isHls = /\.m3u8(\?|$)/i.test(entry.url);
   const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNative && typeof Hls !== "undefined") {
@@ -313,10 +363,17 @@ function play(entry, idx) {
       if (!data || !data.fatal) return;
       const type = data.type || "";
       const details = data.details || "";
-      if (type === Hls.ErrorTypes.MEDIA_ERROR || details.includes("BUFFER")) {
-        // Codec rejected by this device: step down one rendition and retry
-        // instead of dying with a dead player.
+      const now = Date.now();
+      if (type === Hls.ErrorTypes.MEDIA_ERROR) {
         const levels = hls.levels || [];
+        // Codec rejected by this device: recover the MediaSource first
+        // (throttled, per hls.js docs), else step down a rendition.
+        if (now - state._recoverAt > 5000) {
+          state._recoverAt = now;
+          setStatus("Recovering stream…");
+          hls.recoverMediaError();
+          return;
+        }
         if (hls.currentLevel > 0) {
           let next = hls.currentLevel - 1;
           while (next > 0 && !levelSupported(levels[next])) next--;
@@ -325,6 +382,24 @@ function play(entry, idx) {
           setStatus("Switching to a compatible quality level…");
           return;
         }
+        failCurrent("Stream error: " + (details || "media error"));
+        return;
+      }
+      if (type === Hls.ErrorTypes.NETWORK_ERROR) {
+        if (details.includes("MANIFEST_INCOMPATIBLE")) {
+          failCurrent("No rendition this browser can decode");
+          return;
+        }
+        // hls.js already exhausts its load retries before going fatal;
+        // restart loading once, then give up on this channel.
+        if (now - state._recoverAt > 5000) {
+          state._recoverAt = now;
+          setStatus("Retrying stream…");
+          hls.startLoad();
+          return;
+        }
+        failCurrent("Stream unreachable: " + (details || "network error"));
+        return;
       }
       setStatus("Stream error: " + (details || "fatal"));
     });
@@ -337,12 +412,69 @@ function play(entry, idx) {
   els.stage.classList.add("playing");
   pushRecent(entry);
   renderList();
+  renderRecent();
   renderNow();
+}
+
+let wakeLock = null;
+let watchdogTimer = null;
+
+async function acquireWakeLock() {
+  if (!("wakeLock" in navigator) || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch (e) { wakeLock = null; }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) return;
+  const lock = wakeLock;
+  wakeLock = null;
+  try { await lock.release(); } catch (e) {}
+}
+
+function startWatchdog() {
+  stopWatchdog();
+  state._lastTime = els.video.currentTime || 0;
+  state._lastProgressAt = Date.now();
+  watchdogTimer = setInterval(() => {
+    if (els.video.paused || els.video.ended) { state._lastTime = els.video.currentTime || 0; state._lastProgressAt = Date.now(); return; }
+    const t = els.video.currentTime || 0;
+    if (Math.abs(t - state._lastTime) > 0.25) {
+      state._lastTime = t;
+      state._lastProgressAt = Date.now();
+      state._skipChain = 0;
+      if (els.status.textContent.startsWith("Skipping dead stream")) setStatus("");
+    } else if (Date.now() - state._lastProgressAt > 12000) {
+      failCurrent("Stream stalled (no progress for 12s)");
+    }
+  }, 3000);
+}
+
+function stopWatchdog() {
+  if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
+}
+
+function failCurrent(reason) {
+  setStatus(reason);
+  stopPlayback();
+  releaseWakeLock();
+  if (state.autoSkip && state.entries.length > 1) {
+    state._skipChain++;
+    if (state._skipChain <= state.entries.length) {
+      setStatus(reason + " — skipping to next channel…");
+      setTimeout(() => step(1), 600);
+      return;
+    }
+  }
+  state._skipChain = 0;
 }
 
 function stopPlayback() {
   if (hls) { hls.destroy(); hls = null; }
   if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
+  stopWatchdog();
   els.video.pause();
 }
 
@@ -353,7 +485,44 @@ function pushRecent(entry) {
 
 function playIndex(idx) {
   const e = state.entries[idx];
-  if (e) play(e, idx);
+  if (e) { state._skipChain = 0; play(e, idx); }
+}
+
+function updateMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const e = state.entries[state.current];
+  if (!e) { navigator.mediaSession.metadata = null; return; }
+  const artwork = e.logo ? [{ src: e.logo, sizes: "512x512", type: "image/png" }] : [];
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: e.name,
+      artist: e.group || "M3UonWeb",
+      album: "M3UonWeb",
+      artwork
+    });
+  } catch (err) { /* artwork URL rejected; metadata without artwork still set below */ }
+}
+
+function setupMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const handlers = [
+    ["play", () => { state.interacted = true; attemptPlay(); }],
+    ["pause", () => els.video.pause()],
+    ["previoustrack", () => step(-1)],
+    ["nexttrack", () => step(1)]
+  ];
+  for (const [action, handler] of handlers) {
+    try { navigator.mediaSession.setActionHandler(action, handler); } catch (e) {}
+  }
+  els.video.addEventListener("playing", () => {
+    navigator.mediaSession.playbackState = "playing";
+    startWatchdog();
+    acquireWakeLock();
+  });
+  els.video.addEventListener("pause", () => {
+    navigator.mediaSession.playbackState = "paused";
+    releaseWakeLock();
+  });
 }
 
 function step(dir) {
@@ -371,12 +540,14 @@ function step(dir) {
 
 function loadEntries(entries, label) {
   state.entries = entries;
+  state._skipChain = 0;
   state.current = -1;
   state.filterGroup = "";
   state.filterText = "";
   els.search.value = "";
   renderGroups();
   renderList();
+  renderRecent();
   renderNow();
   stopPlayback();
   els.video.removeAttribute("src");
@@ -516,12 +687,22 @@ document.addEventListener("keydown", (ev) => {
 els.video.addEventListener("error", () => {
   if (state.current < 0) return;
   const code = els.video.error ? els.video.error.code : 0;
+  if (code === 3 && hls) {
+    // MEDIA_ERR_DECODE: give hls.js one MediaSource reset before skipping.
+    const now = Date.now();
+    if (now - state._recoverAt > 5000) {
+      state._recoverAt = now;
+      setStatus("Recovering stream…");
+      hls.recoverMediaError();
+      return;
+    }
+  }
   const hint = code === 2 ? "network error (offline/dead stream, or CORS blocked)"
     : code === 4 ? "source not supported (codec/container, or CORS blocked)"
     : code === 3 ? "decode error (corrupt stream)"
     : code === 1 ? "playback aborted"
     : "unknown error";
-  setStatus("Playback error: " + hint);
+  failCurrent("Playback error: " + hint);
 });
 
 // Sample playlist button. Single-rendition TS/working streams only:
@@ -536,6 +717,47 @@ https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
+const THEMES = ["default", "greenit", "bluney", "yellen", "mono"];
+function applyTheme(name) {
+  const theme = THEMES.includes(name) ? name : "default";
+  if (theme === "default") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme);
+  if (els.themeSel) els.themeSel.value = theme;
+  storageSet("m3u-theme", theme);
+}
+if (els.themeSel) els.themeSel.addEventListener("change", () => applyTheme(els.themeSel.value));
+applyTheme(storageGet("m3u-theme", "default"));
+
+if (els.autoskipBtn) els.autoskipBtn.addEventListener("click", () => {
+  state.autoSkip = !state.autoSkip;
+  els.autoskipBtn.classList.toggle("on", state.autoSkip);
+  els.autoskipBtn.textContent = state.autoSkip ? "⏭ Auto-skip on" : "⏭ Auto-skip";
+});
+if (els.autoskipBtn) els.autoskipBtn.classList.toggle("on", state.autoSkip);
+
+if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
+  if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
+  if (document.pictureInPictureEnabled && els.video.requestPictureInPicture) {
+    els.video.requestPictureInPicture().catch(() => setStatus("Picture-in-picture not available for this stream"));
+  }
+});
+if (els.pipBtn && !document.pictureInPictureEnabled) els.pipBtn.disabled = true;
+
+if (els.exportBtn) els.exportBtn.addEventListener("click", () => {
+  if (!state.entries.length) { setStatus("No playlist loaded to export"); return; }
+  const blob = new Blob([exportM3U(state.entries)], { type: "audio/x-mpegurl" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "playlist.m3u";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended) acquireWakeLock();
+});
+
+setupMediaSession();
 renderGroups();
 renderList();
 renderNow();

@@ -10,10 +10,14 @@ Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `
 
 - Load playlists four ways: file picker, drag & drop, clipboard paste, or URL fetch
 - Full `#EXTINF` parsing: channel name, `group-title`, `tvg-logo`, `tvg-id`
-- Grouped channel list with search and group filter, logos, favorites (★ persisted in `localStorage`)
-- Playback: native HLS where available (Safari), hls.js otherwise; direct files (`.ts`, `.mp4`) play natively
+- Grouped channel list with search and group filter, logos, favorites (★ persisted in `localStorage`), plus a Recent strip of the last 8 played channels
+- Playback: native HLS where available (Safari), hls.js otherwise; **DASH (`.mpd`) via dash.js**; direct files (`.ts`, `.mp4`) play natively
+- Resilient playback: codec-probed rendition start, hls.js media-error recovery and level step-down, DASH error handling by code, 12s stall watchdog, and **auto-skip** of dead channels (toggleable, bounded to one full pass)
+- Android-friendly: Media Session (notification + headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted-autoplay fallback with tap-to-unmute
 - Prev / next / shuffle, keyboard: `←` `→` step, `Space` play-pause
-- Sample button loads two public test streams so you can try it instantly
+- Five themes — Default, Greenit, Bluney, Yellen, Mono (persisted; guarded by a drift test like CalculaHTML)
+- Export the loaded playlist back to `.m3u`
+- Sample button loads two public single-rendition test streams so you can try it instantly
 
 ## Run it
 

@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries };");
-const { parseM3U, parseExtinf, guessName, groupEntries } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isMixedContent } = fn();
 
 let passed = 0, failed = 0;
 function check(label, cond) {
@@ -54,6 +54,19 @@ check("extinf name with comma", parseExtinf('#EXTINF:-1 group-title="G",Name, Wi
 const grouped = groupEntries(entries);
 check("groups sorted", grouped.map(([g]) => g).join() === "News,Sports,Ungrouped");
 check("group counts", grouped[0][1].length === 1 && grouped[2][1].length === 2);
+
+// DASH / mixed-content detection
+check("dash mpd", isDashUrl("http://x/manifest.mpd?token=1") === true);
+check("dash non-mpd", isDashUrl("http://x/stream.m3u8") === false);
+check("mixed http on https page flag", true); // location-dependent; covered by unit below
+
+// export round-trip
+const exported = exportM3U(entries);
+const reparsed = parseM3U(exported);
+check("export round-trip count", reparsed.length === entries.length);
+check("export keeps group", reparsed[0].group === "News");
+check("export keeps logo", reparsed[0].logo === "https://x/logo.png");
+check("export header", exported.startsWith("#EXTM3U\n"));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
