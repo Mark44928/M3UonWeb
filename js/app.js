@@ -138,6 +138,7 @@ const state = {
   current: -1,
   favorites: new Set(parseJsonSafe(storageGet("m3u-favs", "[]"), [])),
   recent: parseJsonSafe(storageGet("m3u-recent", "[]"), []),
+  fetchHistory: parseJsonSafe(storageGet("m3u-fetch-history", "[]"), []),
   filterText: "",
   filterGroup: "",
   shuffle: false,
@@ -175,7 +176,8 @@ const els = {
   pipBtn: el("pip"),
   proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
-  recent: el("recent")
+  recent: el("recent"),
+  fetchHistoryEl: el("fetch-history")
 };
 
 function saveFavs() {
@@ -184,6 +186,57 @@ function saveFavs() {
 
 function saveRecent() {
   storageSet("m3u-recent", JSON.stringify(state.recent.slice(0, 20)));
+}
+
+// Fetched-playlist history: [{url, at}] newest first, deduped, capped.
+function saveFetchHistory() {
+  storageSet("m3u-fetch-history", JSON.stringify(state.fetchHistory.slice(0, 20)));
+}
+
+function pushFetchHistory(url) {
+  const clean = String(url || "").trim();
+  if (!clean) return;
+  state.fetchHistory = [
+    { url: clean, at: Date.now() },
+    ...state.fetchHistory.filter((h) => h.url !== clean)
+  ].slice(0, 20);
+  saveFetchHistory();
+  renderFetchHistory();
+}
+
+function removeFetchHistory(url) {
+  state.fetchHistory = state.fetchHistory.filter((h) => h.url !== url);
+  saveFetchHistory();
+  renderFetchHistory();
+}
+
+function clearFetchHistory() {
+  state.fetchHistory = [];
+  saveFetchHistory();
+  renderFetchHistory();
+}
+
+function shortHost(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname + (u.pathname.length > 1 ? u.pathname : "");
+  } catch (e) {
+    return url;
+  }
+}
+
+function renderFetchHistory() {
+  const host = els.fetchHistoryEl;
+  if (!host) return;
+  if (!state.fetchHistory.length) {
+    host.innerHTML = "";
+    return;
+  }
+  let html = `<div class="group-head">Playlist history <button type="button" class="hist-clear" id="hist-clear">Clear</button></div>`;
+  for (const h of state.fetchHistory) {
+    html += `<div class="hist-row"><button type="button" class="chan hist-chan" data-url="${escapeHtml(h.url)}"><span class="logo ph"></span><span class="chan-name">${escapeHtml(shortHost(h.url))}</span></button><button type="button" class="hist-rm" data-url="${escapeHtml(h.url)}" aria-label="Remove from history">×</button></div>`;
+  }
+  host.innerHTML = html;
 }
 
 function keyOf(entry) {
@@ -610,6 +663,7 @@ async function loadFromUrl(url) {
       const res = await fetch(target);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const text = await res.text();
+      pushFetchHistory(url);
       loadFromText(text, "Playlist");
       return;
     } catch (err) {
@@ -818,9 +872,23 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended) acquireWakeLock();
 });
 
+if (els.fetchHistoryEl) {
+  els.fetchHistoryEl.addEventListener("click", (ev) => {
+    if (ev.target.id === "hist-clear") { clearFetchHistory(); return; }
+    const rm = ev.target.closest(".hist-rm");
+    if (rm) { removeFetchHistory(rm.dataset.url); return; }
+    const pick = ev.target.closest(".hist-chan");
+    if (pick) {
+      els.urlInput.value = pick.dataset.url;
+      loadFromUrl(pick.dataset.url);
+    }
+  });
+}
+
 setupMediaSession();
 renderGroups();
 renderList();
+renderFetchHistory();
 renderNow();
 
 // Service worker: only over http(s)/localhost in a secure context.

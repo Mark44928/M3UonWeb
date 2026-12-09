@@ -55,6 +55,11 @@ const grouped = groupEntries(entries);
 check("groups sorted", grouped.map(([g]) => g).join() === "News,Sports,Ungrouped");
 check("group counts", grouped[0][1].length === 1 && grouped[2][1].length === 2);
 
+// Fetch-history helpers (source-level guards; storage itself needs a DOM).
+check("fetch history wired", src.includes("m3u-fetch-history") && src.includes("pushFetchHistory") && src.includes("renderFetchHistory"));
+check("history recorded on fetch", src.includes("pushFetchHistory(url)"));
+check("history dedupes by url", src.includes("h.url !== clean"));
+
 // DASH / mixed-content detection
 check("dash mpd", isDashUrl("http://x/manifest.mpd?token=1") === true);
 check("dash non-mpd", isDashUrl("http://x/stream.m3u8") === false);
