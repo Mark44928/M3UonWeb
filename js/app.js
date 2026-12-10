@@ -351,6 +351,7 @@ const els = {
   sheetNowLogo: el("sheet-now-logo"),
   nowLogo: el("now-logo"),
   shareBtn: el("share-btn"),
+  externalBtn: el("external-btn"),
   sortSel: el("sort-sel"),
   viewBtn: el("view-btn"),
   helpPanel: el("help-panel")
@@ -730,6 +731,40 @@ function renderGroups() {
   els.groupFilter.innerHTML = `<option value="">All groups</option>` + groups.map((g) => `<option value="${escapeHtml(g)}"${g === cur ? " selected" : ""}>${escapeHtml(g)}</option>`).join("") + `<option value="__fav__"${cur === "__fav__" ? " selected" : ""}>★ Favorites</option>`;
 }
 
+function externalPlayerIntent(url, title) {
+  // Android intent for the system chooser (no package pin): Chrome
+  // resolves ACTION_VIEW video/* to VLC/MX/mpv/default. URL chars
+  // that break intent parsing (";") are encoded ONLY where Android
+  // expects them: the URI path/query pass through raw except "#"
+  // (fragment would truncate the intent spec), which is stripped.
+  // Returns null for non-http(s) (blob/data/file can't leave tab).
+  let u;
+  try { u = new URL(String(url || "")); } catch (e) { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const scheme = u.protocol.replace(":", "");
+  const rest = String(url).trim().replace(/^https?:\/\//i, "").split("#")[0];
+  const titlePart = title ? `;S.title=${encodeURIComponent(String(title))}` : "";
+  const fallback = encodeURIComponent(String(url));
+  return `intent://${rest}#Intent;action=android.intent.action.VIEW;scheme=${scheme};type=video/*${titlePart};S.browser_fallback_url=${fallback};end`;
+}
+
+function isAndroidBrowser() {
+  return /Android/i.test(navigator.userAgent || "") && /Chrome|CriOS|SamsungBrowser/i.test(navigator.userAgent || "");
+}
+
+function syncExternalBtn(entry) {
+  if (!els.externalBtn) return;
+  const intent = entry ? externalPlayerIntent(entry.url, entry.name) : null;
+  if (intent && isAndroidBrowser()) {
+    els.externalBtn.href = intent;
+    els.externalBtn.hidden = false;
+    els.externalBtn.setAttribute("aria-label", "Open " + (entry.name || "channel") + " in an external player");
+  } else {
+    els.externalBtn.hidden = true;
+    els.externalBtn.removeAttribute("href");
+  }
+}
+
 function renderNow() {
   const e = state.entries[state.current];
   if (!e) {
@@ -738,6 +773,7 @@ function renderNow() {
     els.favBtn.disabled = true;
     if (els.nowLogo) els.nowLogo.innerHTML = "";
     if (els.shareBtn) els.shareBtn.disabled = true;
+    syncExternalBtn(null);
     if (els.railNow) els.railNow.textContent = "";
   if (els.sheetNow) els.sheetNow.textContent = "Nothing playing";
   if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = "";
@@ -753,6 +789,7 @@ function renderNow() {
   els.favBtn.classList.toggle("on", state.favorites.has(keyOf(e)));
   if (els.nowLogo) els.nowLogo.innerHTML = state.showLogos ? logoHtml(e, "logo-lg") : `<span class="logo logo-lg ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
   if (els.shareBtn) els.shareBtn.disabled = false;
+  syncExternalBtn(e);
   updateMediaSession();
   renderMorePanel();
 }
@@ -898,6 +935,7 @@ function renderMorePanel() {
   if (e) {
     html += `<div class="more-row"><span class="more-label">Channel</span><span class="more-val">${escapeHtml(e.name)}</span></div>`;
     html += `<div class="more-actions">`;
+    html += `<button type="button" id="more-external">Open in external player</button>`;
     html += `<button type="button" id="more-hide-chan">Hide channel</button>`;
     if (e.group) html += `<button type="button" id="more-hide-group">Hide group “${escapeHtml(e.group)}”</button>`;
     html += `<button type="button" id="more-share">Share channel</button>`;
@@ -1880,6 +1918,33 @@ function unhideAll() {
   renderMorePanel();
 }
 
+async function openExternalPlayer() {
+  const e = currentEntry();
+  if (!e) return;
+  const intent = externalPlayerIntent(e.url, e.name);
+  if (intent && isAndroidBrowser()) {
+    // Real anchor navigation in the click handler: Chrome requires
+    // the intent tap to carry transient activation. Never timers.
+    const a = document.createElement("a");
+    a.href = intent;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setStatus("Opening in your video player… (if nothing happens, the stream URL was copied instead)");
+    try { await navigator.clipboard.writeText(e.url); } catch (err) { /* clipboard is only a fallback hint */ }
+    return;
+  }
+  // Desktop/other browsers: no intent resolution. Hand the URL via
+  // share sheet, else clipboard, and say plainly what happened.
+  try {
+    await navigator.clipboard.writeText(e.url);
+    setStatus("External player needs Android intent — stream URL copied, paste it into VLC/mpv/your player");
+  } catch (err) {
+    setStatus("Copy blocked — long-press the URL in Now playing, then paste it into your external player");
+  }
+}
+
 async function copyCurrentUrl() {
   const e = currentEntry();
   if (!e) return;
@@ -1951,6 +2016,7 @@ if (els.morePanel) {
     const id = ev.target && ev.target.id;
     if (!id) return;
     if (id === "more-close") setMoreOpen(false);
+    else if (id === "more-external") openExternalPlayer();
     else if (id === "more-hide-chan") hideCurrentChannel();
     else if (id === "more-hide-group") hideCurrentGroup();
     else if (id === "more-share") shareCurrent();

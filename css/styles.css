@@ -10,6 +10,10 @@ button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);bor
 button:hover{border-color:var(--accent2)}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent2);outline-offset:-1px}
 button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.ctl-link{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.45rem .8rem;cursor:pointer;font-size:.9rem;text-decoration:none}
+.ctl-link:hover{border-color:var(--accent2)}
+.ctl-link[hidden]{display:none}
+@media(pointer:coarse){.ctl-link{min-height:44px;display:inline-flex;align-items:center}}
 input[type=text],input[type=url],textarea{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;font-size:.9rem}
 input:focus,textarea:focus{outline:2px solid var(--accent2);outline-offset:-1px}
 #url-input{width:280px;max-width:60vw}

@@ -367,7 +367,13 @@ check("fullscreen targets stage subtree", src.includes("const root = els.stage |
 check("CRT video-only fullscreen honest fallback", cssSrc.includes('[data-theme="oldtv"] video:fullscreen{filter:') && cssSrc.includes("video.tv-static-mirror{filter:") && !cssSrc.includes("video:fullscreen::before") && src.includes("function isVideoOnlyFullscreen()") && src.includes("document.fullscreenElement === els.video") && src.includes("function syncFullscreenCrt()") && src.includes("function requestStageFullscreen()") && src.includes("this fullscreen is video-only (no CRT overlays possible)"));
 check("sw cache bumped v19+", /"m3uonweb-v\d\d+"/.test(swSrc));
 check("sw cache bumped v20+", /"m3uonweb-v\d\d+"/.test(swSrc));
-check("sw cache bumped v21", swSrc.includes('"m3uonweb-v21"'));
+check("sw cache bumped v21+", /"m3uonweb-v\d\d+"/.test(swSrc));
+// ---- External player handoff ----
+check("external intent builder", src.includes("function externalPlayerIntent(url, title)") && src.includes("intent://${rest}#Intent;action=android.intent.action.VIEW") && src.includes("S.browser_fallback_url=") && src.includes("type=video/*"));
+check("external intent rejects non-http", src.includes('if (u.protocol !== "http:" && u.protocol !== "https:") return null;'));
+check("external button synced + More action", src.includes("function syncExternalBtn(entry)") && shellSrc.includes('id="external-btn"') && src.includes('id="more-external"') && src.includes("openExternalPlayer()"));
+check("external handoff is tap-driven", src.includes("a.click();") && src.includes("Opening in your video player"));
+check("sw cache bumped v22", swSrc.includes('"m3uonweb-v22"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
