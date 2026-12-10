@@ -128,6 +128,14 @@ aside{background:var(--panel);border-right:1px solid var(--line);display:flex;fl
 section{display:flex;flex-direction:column;min-height:0;min-width:0}
 #stage{flex:1;background:#000;display:flex;align-items:center;justify-content:center;min-height:0}
 #stage video{width:100%;height:100%;max-height:100%;background:#000}
+/* Fullscreen: only the fullscreen element (the stage) is rendered.
+   Stretch it to the screen and keep the CRT overlays inside it
+   instead of letting the video render edge-to-edge bare. */
+#stage:fullscreen{width:100%;height:100%;background:#000}
+#stage:fullscreen video{width:100%;height:100%;object-fit:contain}
+[data-theme="oldtv"] #stage:fullscreen::before{background:repeating-linear-gradient(to bottom,transparent 0 3px,rgba(0,0,0,.38) 3px 4px),repeating-linear-gradient(to right,rgba(255,0,0,.06) 0 1px,rgba(0,255,0,.06) 1px 2px,rgba(0,0,255,.06) 2px 3px)}
+[data-theme="oldtv"] #stage:fullscreen::after{background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.62) 100%)}
+[data-theme="oldtv"] #stage:fullscreen #tv-osd{top:22px;right:26px}
 #empty-state{color:var(--muted);text-align:center;padding:2rem 1rem;max-width:520px}
 #empty-state h2{color:var(--fg)}
 #empty-state p{line-height:1.6}

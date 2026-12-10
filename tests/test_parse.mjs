@@ -342,7 +342,25 @@ check("quality selected from manualLevel", src.includes('typeof hls.manualLevel 
 check("quality auto names playing level", src.includes("Auto (${playingLvl.label})") && src.includes("(playing)"));
 check("quality pin preserved on frag error", src.includes("preserveManualLevelOnError: true"));
 check("quality switch re-renders optimistically", src.includes("Optimistic re-render from manualLevel"));
-check("sw cache bumped v17", swSrc.includes('"m3uonweb-v17"'));
+check("sw cache bumped v17+", /"m3uonweb-v\d\d+"/.test(swSrc));
+// ---- Settings restore on restart ----
+// Every toggle/option must round-trip: read at boot, written on
+// change, visibly synced (class/pressed/label/select). Pre-paint
+// script restores theme/view/sidebar before first paint.
+check("autoskip persisted + synced", src.includes('storageGet("m3u-autoskip", "1")') && src.includes('storageSet("m3u-autoskip"') && src.includes("function syncAutoskipBtn()") && src.includes("syncAutoskipBtn();"));
+check("shuffle persisted + synced", src.includes('storageGet("m3u-shuffle", "0")') && src.includes('storageSet("m3u-shuffle"') && src.includes("function syncShuffleBtn()") && src.includes("syncShuffleBtn();"));
+check("proxy restored synced at boot", src.includes('storageGet("m3u-proxy", "1")') && src.includes("els.proxyBtn.setAttribute(\"aria-pressed\", state.useProxy ? \"true\" : \"false\");"));
+check("pre-paint restore script", shellSrc.includes('localStorage.getItem("m3u-theme")') && shellSrc.includes('localStorage.getItem("m3u-view")') && shellSrc.includes('localStorage.getItem("m3u-sidebar")') && shellSrc.indexOf('localStorage.getItem("m3u-theme")') < shellSrc.indexOf("<style>"));
+check("boot applies all persisted options", src.includes("applyViewMode(state.viewMode);") && src.includes("applyVolume(state.volume);") && src.includes("applySidebarHidden(state.sidebarHidden, { silent: true });") && src.includes("applyTheme(storageGet(\"m3u-theme\""));
+check("sw cache bumped v18+", /"m3uonweb-v\d\d+"/.test(swSrc));
+// ---- Session restore (last playlist/channel/mute) + CRT fullscreen ----
+check("last playlist saved on fetch", src.includes('storageSet("m3u-last-playlist", clean)') && src.includes("saveLastPlaylist(url);"));
+check("last channel saved on play", src.includes('storageSet("m3u-last-channel"') && src.includes("function saveLastChannel(entry)") && src.includes("if (!urlOverride) saveLastChannel(entry);"));
+check("boot restores last playlist + channel", src.includes("function restoreLastPlaylist()") && src.includes("loadFromUrl(last);") && src.includes("resumeLastChannel: true") && src.includes("opts && opts.resumeLastChannel"));
+check("muted persisted + honored", src.includes('storageGet("m3u-muted", "0")') && src.includes("function persistMutedPref()") && src.includes("els.video.muted = state.muted;") && src.includes("!state.muted"));
+check("CRT fullscreen CSS", cssSrc.includes("#stage:fullscreen") && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::before') && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::after'));
+check("fullscreen targets stage subtree", src.includes("const root = els.stage || doc.documentElement;"));
+check("sw cache bumped v19", swSrc.includes('"m3uonweb-v19"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

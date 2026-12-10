@@ -283,14 +283,15 @@ const state = {
   collapsedGroups: asStringSet(parseJsonSafe(storageGet("m3u-collapsed-groups", "[]"), [])),
   filterText: "",
   filterGroup: "",
-  shuffle: false,
+  shuffle: storageGet("m3u-shuffle", "0") === "1",
   interacted: false,
-  autoSkip: true,
+  autoSkip: storageGet("m3u-autoskip", "1") !== "0",
   useProxy: storageGet("m3u-proxy", "1") !== "0",
   showLogos: storageGet("m3u-show-logos", "1") !== "0",
   sortMode: storageGet("m3u-sort", "playlist"),
   viewMode: storageGet("m3u-view", "list"),
   volume: Number(storageGet("m3u-volume", "0.7")),
+  muted: storageGet("m3u-muted", "0") === "1",
   gestures: storageGet("m3u-gestures", "1") !== "0",
   sidebarHidden: storageGet("m3u-sidebar", "shown") === "hidden",
   sidebarOverlayOpen: false,
@@ -951,12 +952,19 @@ function setMoreOpen(open) {
 let hls = null;
 let dashPlayer = null;
 
+function persistMutedPref() {
+  storageSet("m3u-muted", state.muted ? "1" : "0");
+}
+
 function attemptPlay() {
   // Android/desktop Chrome reject unmuted play() without a user gesture
   // (NotAllowedError); muted play() is always allowed. Try unmuted first
   // (we usually have a gesture from the click that triggered playback);
   // on rejection, fall back to muted and unmute on the next tap anywhere.
-  if (state.interacted) els.video.muted = false;
+  // A saved mute preference wins over autoplay unmuting: the first
+  // tap unmutes only autoplay-forced mute, not an explicit choice.
+  if (state.interacted && !state.muted) els.video.muted = false;
+  else els.video.muted = state.muted;
   const p = els.video.play();
   if (!p || typeof p.catch !== "function") return;
   const gen = state._gen;
@@ -1137,6 +1145,7 @@ function retryWithProxy(entry) {
 
 function play(entry, idx, urlOverride) {
   state.current = idx;
+  if (!urlOverride) saveLastChannel(entry);
   // Generation token: every play() invalidates callbacks (play()
   // rejections, hls/dash error handlers, failCurrent timers) captured
   // by the previous channel, so a dying stream can't fail the new one.
@@ -1632,7 +1641,21 @@ function toggleSidebar() {
   applySidebarHidden(!state.sidebarHidden);
 }
 
-function loadEntries(entries, label) {
+function lastPlaylistUrl() {
+  return String(storageGet("m3u-last-playlist", "") || "").trim();
+}
+
+function saveLastPlaylist(url) {
+  const clean = String(url || "").trim();
+  if (clean) storageSet("m3u-last-playlist", clean);
+}
+
+function saveLastChannel(entry) {
+  if (!entry || !entry.url) return;
+  storageSet("m3u-last-channel", JSON.stringify({ url: entry.url, name: entry.name || "", group: entry.group || "" }));
+}
+
+function loadEntries(entries, label, opts) {
   // New playlist supersedes any in-flight URL fetch and any pending
   // auto-skip from the old list.
   state._loadToken++;
@@ -1661,10 +1684,22 @@ function loadEntries(entries, label) {
   els.video.removeAttribute("src");
   els.stage.classList.remove("playing");
   setStatus(entries.length ? `${label}: ${entries.length} channels loaded` : "No channels found in that playlist");
-  if (entries.length) playIndex(0, true);
+  if (entries.length) {
+    // Resume the last channel from this playlist when restoring on
+    // boot (or when the same playlist is reloaded); otherwise play 0.
+    let startIdx = 0;
+    if (opts && opts.resumeLastChannel) {
+      const last = parseJsonSafe(storageGet("m3u-last-channel", ""), null);
+      if (last && last.url) {
+        const found = entries.findIndex((e) => e.url === last.url);
+        if (found >= 0) startIdx = found;
+      }
+    }
+    playIndex(startIdx, true);
+  }
 }
 
-function loadFromText(text, label, base) {
+function loadFromText(text, label, base, opts) {
   // Brief skeleton while a large playlist parses (10k+ lines can
   // jank the tab); cleared by loadEntries on the next frame for
   // small files so there's no flash.
@@ -1673,7 +1708,7 @@ function loadFromText(text, label, base) {
     els.list.innerHTML = `<div class="skeleton" aria-hidden="true">${`<button class="chan" tabindex="-1"><span class="logo ph"></span><span class="chan-name">Loading channels…</span></button>`.repeat(6)}</div>`;
     els.count.textContent = "Loading channels…";
   }
-  const run = () => loadEntries(parseM3U(text, base), label || "Playlist");
+  const run = () => loadEntries(parseM3U(text, base), label || "Playlist", opts);
   if (isLarge) setTimeout(run, 30);
   else run();
 }
@@ -1734,7 +1769,9 @@ async function loadFromUrl(url) {
       const text = await fetchPlaylistWithCap(target, controller ? controller.signal : undefined);
       if (token !== state._loadToken) return;
       pushFetchHistory(url);
-      loadFromText(text, "Playlist", url);
+      saveLastPlaylist(url);
+      if (els.urlInput) els.urlInput.value = url;
+      loadFromText(text, "Playlist", url, { resumeLastChannel: true });
       return;
     } catch (err) {
       if (token !== state._loadToken) return;
@@ -1752,7 +1789,7 @@ async function loadFromUrl(url) {
 // control afterwards is left to the native controls.
 document.addEventListener("pointerdown", () => {
   state.interacted = true;
-  if (els.video.muted && !els.video.paused) {
+  if (els.video.muted && !els.video.paused && !state.muted) {
     els.video.muted = false;
     if (els.status.textContent === "Tap anywhere to unmute") setStatus("");
   }
@@ -2002,11 +2039,18 @@ els.groupFilter.addEventListener("change", () => {
 
 els.prevBtn.addEventListener("click", () => { state._skipChain = 0; step(-1); });
 els.nextBtn.addEventListener("click", () => { state._skipChain = 0; step(1); });
+function syncShuffleBtn() {
+  if (!els.shuffleBtn) return;
+  els.shuffleBtn.classList.toggle("on", state.shuffle);
+  els.shuffleBtn.setAttribute("aria-pressed", state.shuffle ? "true" : "false");
+  els.shuffleBtn.textContent = state.shuffle ? "🔀 Shuffle on" : "🔀 Shuffle";
+}
 els.shuffleBtn.addEventListener("click", () => {
   state.shuffle = !state.shuffle;
-  els.shuffleBtn.classList.toggle("on", state.shuffle);
-  els.shuffleBtn.textContent = state.shuffle ? "🔀 Shuffle on" : "🔀 Shuffle";
+  storageSet("m3u-shuffle", state.shuffle ? "1" : "0");
+  syncShuffleBtn();
 });
+syncShuffleBtn();
 els.favBtn.addEventListener("click", () => {
   const e = state.entries[state.current];
   if (!e) return;
@@ -2100,7 +2144,9 @@ document.addEventListener("keydown", (ev) => {
     if (els.video.paused) attemptPlay(); else els.video.pause();
   }
   else if (ev.key === "m" || ev.key === "M") {
-    els.video.muted = !els.video.muted;
+    state.muted = !state.muted;
+    els.video.muted = state.muted;
+    persistMutedPref();
     setStatus(els.video.muted ? "Muted" : "Unmuted");
   }
   else if (ev.key === "f" || ev.key === "F") toggleFullscreenSafe();
@@ -2218,12 +2264,18 @@ function applyTheme(name) {
 if (els.themeSel) els.themeSel.addEventListener("change", () => applyTheme(els.themeSel.value));
 applyTheme(storageGet("m3u-theme", "default"));
 
+function syncAutoskipBtn() {
+  if (!els.autoskipBtn) return;
+  els.autoskipBtn.classList.toggle("on", state.autoSkip);
+  els.autoskipBtn.setAttribute("aria-pressed", state.autoSkip ? "true" : "false");
+  els.autoskipBtn.textContent = state.autoSkip ? "⏭ Auto-skip on" : "⏭ Auto-skip";
+}
 if (els.autoskipBtn) els.autoskipBtn.addEventListener("click", () => {
   state.autoSkip = !state.autoSkip;
-  els.autoskipBtn.classList.toggle("on", state.autoSkip);
-  els.autoskipBtn.textContent = state.autoSkip ? "⏭ Auto-skip on" : "⏭ Auto-skip";
+  storageSet("m3u-autoskip", state.autoSkip ? "1" : "0");
+  syncAutoskipBtn();
 });
-if (els.autoskipBtn) els.autoskipBtn.classList.toggle("on", state.autoSkip);
+syncAutoskipBtn();
 
 if (els.proxyBtn) els.proxyBtn.addEventListener("click", () => {
   state.useProxy = !state.useProxy;
@@ -2548,14 +2600,39 @@ if (window.matchMedia) {
 }
 
 setupMediaSession();
+// Restore every persisted toggle/option exactly as last left, and
+// sync its visible control state (class, pressed, label, select).
+syncShuffleBtn();
+syncAutoskipBtn();
+if (els.proxyBtn) {
+  els.proxyBtn.classList.toggle("on", state.useProxy);
+  els.proxyBtn.setAttribute("aria-pressed", state.useProxy ? "true" : "false");
+  els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
+}
 applyViewMode(state.viewMode);
 if (els.sortSel) els.sortSel.value = state.sortMode;
 applyVolume(state.volume);
+els.video.muted = state.muted;
 applySidebarHidden(state.sidebarHidden, { silent: true });
 renderGroups();
 renderList();
 renderFetchHistory();
 renderNow();
+
+// Session restore: reload the last fetched playlist and resume
+// its last channel, exactly as left. Nobody expects sample/file
+// playlists to survive a restart (their bytes are gone); only URL
+// playlists can be re-fetched. Failure is silent (status only).
+(function restoreLastPlaylist() {
+  const last = lastPlaylistUrl();
+  if (!last) return;
+  if (els.urlInput) els.urlInput.value = last;
+  // Defer a frame so boot paint/settings sync land first.
+  setTimeout(() => {
+    if (state._loadToken !== 0 && state.entries.length) return;
+    loadFromUrl(last);
+  }, 0);
+})();
 
 // Service worker: only over http(s)/localhost in a secure context.
 // On file:// the origin is opaque and registration throws — guard it.
