@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -333,10 +333,21 @@ check("sw cache bumped v16+", /"m3uonweb-v\d\d+"/.test(swSrc));
 // (Quality: manual pin lives in manualLevel, not the playing level;
 // preserveManualLevelOnError stops frag errors resetting it to Auto;
 // the menu must reflect the pin immediately after a switch.)
-check("quality selected from manualLevel", src.includes('typeof hls.manualLevel === "number"') && src.includes("selected: i === manual") && src.includes("playing: i === playing"));
+check("quality selected from manualLevel", src.includes('typeof hls.manualLevel === "number"') && src.includes("selected: i === sel.selectedIndex") && src.includes("playing: i === sel.playingIndex"));
 check("quality auto names playing level", src.includes("Auto (${playingLvl.label})") && src.includes("(playing)"));
 check("quality pin preserved on frag error", src.includes("preserveManualLevelOnError: true"));
-check("quality switch re-renders optimistically", src.includes("Optimistic re-render from manualLevel"));
+check("quality switch re-renders optimistically", src.includes("state.qualityPin = id;") && src.includes("state.qualityPin = next;"));
+check("quality pin behavioral hls manual over lagging current", qualitySelection(2, 2, 0).selectedIndex === 2 && qualitySelection(2, 2, 0).playingIndex === 0);
+check("quality pin behavioral auto", qualitySelection(-1, -1, 1).selectedIndex === -1 && qualitySelection(-1, -1, 1).playingIndex === 1);
+check("quality pin behavioral dash manual", qualitySelection(1, -1, 0).selectedIndex === 1 && qualitySelection(1, -1, 0).playingIndex === 0);
+check("quality pin behavioral dash auto", qualitySelection(-1, -1, 2).selectedIndex === -1 && qualitySelection(-1, -1, 2).playingIndex === 2);
+check("quality label helper", qualityOptionLabel({ height: 720 }, 2) === "720p" && qualityOptionLabel({ bitrate: 2500000 }, 1) === "2500 kbps");
+check("quality dash manual disables abr", src.includes("autoSwitchBitrate: { video: false }") && src.includes('setRepresentationForTypeById("video", picked.id, false)'));
+check("quality dash auto re-enables abr without -1 rep", src.includes("autoSwitchBitrate: { video: true }") && src.includes("state.qualityPin = -1;") && !src.includes('setRepresentationForTypeById("video", id, false)'));
+check("quality playing from dash current rep", src.includes('getCurrentRepresentationForType("video")') && src.includes("dashPlayingIndex(reps)"));
+check("quality hls switched uses event level", src.includes("state._qualityPlaying = data.level;") && src.includes("myHls.startLevel = start;\n        state._qualityPlaying = start;"));
+check("quality pin reset on stop", src.includes("state.qualityPin = -1;\n  state._qualityPlaying = -1;\n  if (hls)"));
+check("quality select carries index attrs", src.includes('data-quality-idx="') && src.includes('data-quality-auto=') && src.includes('opt.getAttribute("data-quality-idx")'));
 check("sw cache bumped v17+", /"m3uonweb-v\d\d+"/.test(swSrc));
 // ---- Settings restore on restart ----
 // Every toggle/option must round-trip: read at boot, written on
@@ -370,7 +381,8 @@ check("gesture continuous volume on move", src.includes("applyVolume(startVol - 
 check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
 check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
 check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
-check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"'));
+check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"'));
+check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

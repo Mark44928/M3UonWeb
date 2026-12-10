@@ -207,6 +207,24 @@ function isGridView() {
   return typeof document !== "undefined" && document.documentElement && document.documentElement.getAttribute("data-view") === "grid";
 }
 
+// Quality selection is app state, not a guess from whichever engine
+// value happens to be freshest. HLS manualLevel is authoritative
+// when present, but MANIFEST_PARSED also writes currentLevel to pick
+// a codec-safe first rendition; that write must not relabel a later
+// explicit pick, and LEVEL_SWITCHED can lag hls.currentLevel. DASH
+// representations have no reliable isActive flag in dash.js 5, so
+// the playing rendition comes from getCurrentRepresentationForType.
+// -1/auto in the pin means Auto for either engine.
+function qualitySelection(pin, manual, playingIndex) {
+  const autoPin = pin == null ? true : pin < 0;
+  const selectedIndex = !autoPin ? pin : (typeof manual === "number" && manual >= 0 ? manual : -1);
+  return { selectedIndex, playingIndex: typeof playingIndex === "number" ? playingIndex : -1 };
+}
+
+function qualityOptionLabel(level, playingIndex) {
+  return level.height ? `${level.height}p` : (level.bitrate ? Math.round(level.bitrate / 1000) + " kbps" : "Level " + (playingIndex + 1));
+}
+
 // ---------- safe storage (file:// on Android Chrome has an opaque origin;
 // localStorage access throws SecurityError there, which would kill the script) ----------
 
@@ -297,6 +315,8 @@ const state = {
   sidebarOverlayOpen: false,
   moreOpen: false,
   helpOpen: false,
+  qualityPin: -1,
+  _qualityPlaying: -1,
   _chainWasUser: false,
   _triedProxy: false,
   _favOnly: false,
@@ -836,30 +856,41 @@ function currentSubtitleTracks() {
   return [];
 }
 
+function dashPlayingIndex(reps) {
+  try {
+    if (!dashPlayer || typeof dashPlayer.getCurrentRepresentationForType !== "function") return -1;
+    const cur = dashPlayer.getCurrentRepresentationForType("video");
+    if (!cur) return -1;
+    const byId = reps.findIndex((r) => r.id !== undefined && String(r.id) === String(cur.id));
+    if (byId >= 0) return byId;
+    if (typeof cur.index === "number") return cur.index;
+    return -1;
+  } catch (e) { return -1; }
+}
+
 function currentLevels() {
   if (hls && Array.isArray(hls.levels) && hls.levels.length) {
-    // Auto vs manual is manualLevel/autoLevelEnabled, NOT the level
-    // currently playing. currentLevel says what is on screen;
-    // manualLevel >= 0 means the user pinned a rendition. The menu
-    // must mark the pinned choice (or Auto) from manualLevel, while
-    // a \"(playing)\" suffix names the rendition actually on screen.
     const manual = typeof hls.manualLevel === "number" ? hls.manualLevel : (hls.autoLevelEnabled ? -1 : hls.currentLevel);
-    const playing = hls.currentLevel;
+    const playing = typeof state._qualityPlaying === "number" && state._qualityPlaying >= 0 ? state._qualityPlaying : hls.currentLevel;
+    const sel = qualitySelection(state.qualityPin, manual, playing);
     return hls.levels.map((l, i) => ({
       id: i,
-      label: l.height ? `${l.height}p` : (l.bitrate ? Math.round(l.bitrate / 1000) + " kbps" : "Level " + (i + 1)),
-      selected: i === manual,
-      playing: i === playing,
+      label: qualityOptionLabel(l, i),
+      selected: i === sel.selectedIndex,
+      playing: i === sel.playingIndex,
       manual: manual
     }));
   }
   if (dashPlayer && typeof dashPlayer.getRepresentationsByType === "function") {
     try {
       const reps = dashPlayer.getRepresentationsByType("video") || [];
+      const playing = dashPlayingIndex(reps);
+      const sel = qualitySelection(state.qualityPin, -1, playing);
       return reps.map((r, i) => ({
         id: r.id !== undefined ? r.id : i,
-        label: r.height ? `${r.height}p` : (r.bandwidth ? Math.round(r.bandwidth / 1000) + " kbps" : "Quality " + (i + 1)),
-        selected: !!(r.isActive)
+        label: dashQualityLabel(r, i),
+        selected: i === sel.selectedIndex,
+        playing: i === sel.playingIndex
       }));
     } catch (e) { return []; }
   }
@@ -897,26 +928,46 @@ function setQualityLevel(id) {
   const gen = state._gen;
   if (hls) {
     try {
-      // Immediate switch: sets manualLevel (persisted pin), flushes
-      // buffer, fetches at the requested rendition right away.
+      state.qualityPin = id;
+      const picked = levelLabelForId(id);
       hls.currentLevel = id;
-      // Optimistic re-render from manualLevel so the menu reflects
-      // the pin instantly; LEVEL_SWITCHED will confirm the playing
-      // rendition when the playhead reaches it.
       if (gen === state._gen) renderMorePanel();
-      const picked = id >= 0 && hls.levels && hls.levels[id]
-        ? (hls.levels[id].height ? hls.levels[id].height + "p" : "Level " + (id + 1))
-        : "";
       setStatus(id < 0 ? "Quality: Auto" : "Quality: " + picked + " (manual)");
     } catch (e) { setStatus("Could not switch quality"); }
   } else if (dashPlayer) {
     try {
-      if (typeof dashPlayer.setRepresentationForTypeById === "function") dashPlayer.setRepresentationForTypeById("video", id, false);
-      else if (typeof dashPlayer.setRepresentationForTypeByIndex === "function") dashPlayer.setRepresentationForTypeByIndex("video", id, false);
-      setStatus("Quality set");
+      if (id < 0) {
+        state.qualityPin = -1;
+        if (typeof dashPlayer.updateSettings === "function") {
+          dashPlayer.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: true } } } });
+        }
+        if (gen === state._gen) renderMorePanel();
+        setStatus("Quality: Auto");
+      } else {
+        const reps = typeof dashPlayer.getRepresentationsByType === "function" ? (dashPlayer.getRepresentationsByType("video") || []) : [];
+        const picked = reps[id] || null;
+        state.qualityPin = id;
+        if (typeof dashPlayer.updateSettings === "function") {
+          dashPlayer.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: false } } } });
+        }
+        if (picked && picked.id !== undefined && typeof dashPlayer.setRepresentationForTypeById === "function") dashPlayer.setRepresentationForTypeById("video", picked.id, false);
+        else if (typeof dashPlayer.setRepresentationForTypeByIndex === "function") dashPlayer.setRepresentationForTypeByIndex("video", id, false);
+        if (gen === state._gen) renderMorePanel();
+        setStatus("Quality: " + dashQualityLabel(picked, id) + " (manual)");
+      }
     } catch (e) { setStatus("Could not switch quality"); }
   }
   if (gen === state._gen) renderMorePanel();
+}
+
+function levelLabelForId(id) {
+  if (id < 0 || !hls || !hls.levels || !hls.levels[id]) return "";
+  return qualityOptionLabel(hls.levels[id], id);
+}
+
+function dashQualityLabel(rep, idx) {
+  if (!rep) return "Level " + (idx + 1);
+  return rep.height ? `${rep.height}p` : (rep.bandwidth ? Math.round(rep.bandwidth / 1000) + " kbps" : "Quality " + (idx + 1));
 }
 
 function renderMorePanel() {
@@ -951,7 +1002,7 @@ function renderMorePanel() {
     const manualSel = levels.find((l) => l.selected);
     const playingLvl = levels.find((l) => l.playing);
     const autoLabel = playingLvl && manualSel === undefined ? `Auto (${playingLvl.label})` : "Auto";
-    html += `<label class="more-row"><span class="more-label">Quality</span><select id="more-quality" aria-label="Quality"><option value="-1"${!manualSel ? " selected" : ""}>${escapeHtml(autoLabel)}</option>${levels.map((t) => `<option value="${t.id}"${t.selected ? " selected" : ""}>${escapeHtml(t.label)}${t.playing && !t.selected ? " (playing)" : ""}</option>`).join("")}</select></label>`;
+    html += `<label class="more-row"><span class="more-label">Quality</span><select id="more-quality" aria-label="Quality"><option value="-1"${!manualSel ? " data-quality-auto=\"1\" selected" : ""}>${escapeHtml(autoLabel)}</option>${levels.map((t, i) => `<option value="${t.id}" data-quality-idx="${i}"${t.selected ? " selected" : ""}>${escapeHtml(t.label)}${t.playing && !t.selected ? " (playing)" : ""}</option>`).join("")}</select></label>`;
   }
   html += `<div class="more-row"><span class="more-label">Display</span><span class="more-actions">`
     + `<button type="button" id="more-logos" class="${state.showLogos ? "on" : ""}" aria-pressed="${state.showLogos}">Logos ${state.showLogos ? "on" : "off"}</button>`
@@ -1261,8 +1312,9 @@ function play(entry, idx, urlOverride) {
     hls.loadSource(url);
     hls.attachMedia(els.video);
     const myGen = state._gen;
-    const refreshMoreTracks = () => {
+    const refreshMoreTracks = (_evt, data) => {
       if (myHls !== hls || myGen !== state._gen) return;
+      if (data && typeof data.level === "number") state._qualityPlaying = data.level;
       if (state.moreOpen) renderMorePanel();
     };
     if (Hls.Events.AUDIO_TRACKS_UPDATED) hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshMoreTracks);
@@ -1278,7 +1330,7 @@ function play(entry, idx, urlOverride) {
         let start = levels.findIndex(levelSupported);
         if (start < 0) start = 0;
         myHls.startLevel = start;
-        myHls.currentLevel = start;
+        state._qualityPlaying = start;
       }
       if (state.moreOpen) renderMorePanel();
       attemptPlay();
@@ -1320,6 +1372,8 @@ function play(entry, idx, urlOverride) {
         if (myHls.currentLevel > 0) {
           let next = myHls.currentLevel - 1;
           while (next > 0 && !levelSupported(levels[next])) next--;
+          state.qualityPin = next;
+          state._qualityPlaying = next;
           myHls.currentLevel = next;
           myHls.startLevel = next;
           state._recoverCount = 0;
@@ -1479,6 +1533,8 @@ function failCurrent(reason) {
 }
 
 function stopPlayback() {
+  state.qualityPin = -1;
+  state._qualityPlaying = -1;
   if (hls) { try { hls.destroy(); } catch (e) { /* already torn down */ } hls = null; }
   if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
   stopWatchdog();
@@ -2071,7 +2127,13 @@ if (els.morePanel) {
     const v = Number(elx.value);
     if (elx.id === "more-audio") setAudioTrack(v);
     else if (elx.id === "more-subs") setSubtitleTrack(v);
-    else if (elx.id === "more-quality") setQualityLevel(v);
+    else if (elx.id === "more-quality") {
+      const opt = elx.selectedOptions && elx.selectedOptions[0];
+      const isAuto = opt && (opt.hasAttribute("data-quality-auto") || opt.value === "-1");
+      const idxAttr = opt && opt.getAttribute("data-quality-idx");
+      const idx = idxAttr != null ? Number(idxAttr) : v;
+      setQualityLevel(isAuto ? -1 : idx);
+    }
     else if (elx.id === "more-volume") applyVolume(v / 100);
   });
   els.morePanel.addEventListener("input", (ev) => {
