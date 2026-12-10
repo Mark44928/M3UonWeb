@@ -224,14 +224,26 @@ function isMixedContent(url) {
 // blockable and never upgraded. So: try the URL as-is first (domain
 // http:// streams often just work via auto-upgrade), and only fall
 // back to a CORS/mixed-content proxy when direct playback fails.
-// Keyless public proxies (Exa-verified): cors.dev prefix, codetabs.
-const PROXIES = [
+// Keyless public proxies, method-aware chain (cors.dev anonymous is
+// GET/HEAD-only and 403s some tokenized URLs; allorigins.dev/raw
+// passes method+body through and serves tokenized DASH manifests).
+const PROXIES_GET = [
   (u) => "https://proxy.cors.dev/" + u,
+  (u) => "https://allorigins.dev/raw/" + u,
+  (u) => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
+];
+const PROXIES_POST = [
+  (u) => "https://allorigins.dev/raw/" + u,
   (u) => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
 ];
 
+function proxyChain(url, method) {
+  const list = method === "POST" ? PROXIES_POST : PROXIES_GET;
+  return list.map((f) => f(url));
+}
+
 function proxify(url) {
-  return PROXIES[0](url);
+  return PROXIES_GET[0](url);
 }
 
 function isIpLiteralUrl(url) {
@@ -523,6 +535,21 @@ function playDash(entry, url) {
   dashPlayer = dashjs.MediaPlayer().create();
   dashPlayer.initialize(els.video, url, true);
   dashPlayer.updateSettings({ streaming: { buffer: { fastSwitchEnabled: true } } });
+  // Segment healing: when the manifest came through a proxy (or the
+  // stream is http/IP-literal on an https page), segment fetches hit
+  // the same block. Rewrite segment URLs through the working proxy.
+  if (state.useProxy && (url !== entry.url || isMixedContent(entry.url) || isIpLiteralUrl(entry.url))) {
+    const segProxy = PROXIES_GET[1];
+    dashPlayer.getRequestInterceptor(function (request) {
+      try {
+        const u = new URL(request.url);
+        if (u.protocol === "http:" && (isIpLiteralUrl(request.url) || isMixedContent(request.url))) {
+          request.url = segProxy(request.url);
+        }
+      } catch (e) { /* leave URL untouched */ }
+      return request;
+    });
+  }
   dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, attemptPlay);
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
     const code = e && e.error ? e.error.code : "";
@@ -546,21 +573,26 @@ function playDash(entry, url) {
 }
 
 function retryWithProxy(entry) {
-  // One retry through the proxy when the direct URL is unreachable
+  // Walk the proxy chain when the direct URL is unreachable
   // (mixed-content block, CORS, or IP-literal host). Direct first
   // always: domain http:// streams auto-upgrade in Chrome anyway.
-  if (!state.useProxy || state._triedProxy) return false;
-  if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url)) return false;
+  // Each step advances one proxy; exhausting the chain gives up.
+  if (!state.useProxy) return false;
+  if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;
+  const chain = proxyChain(entry.url, "GET");
+  const idx = state._proxyIdx || 0;
+  if (idx >= chain.length) return false;
+  state._proxyIdx = idx + 1;
   state._triedProxy = true;
-  setStatus("Direct playback failed — retrying via proxy…");
-  play(entry, state.current, proxify(entry.url));
+  setStatus(`Direct playback failed — retrying via proxy ${idx + 1}/${chain.length}…`);
+  play(entry, state.current, chain[idx]);
   return true;
 }
 
 function play(entry, idx, urlOverride) {
   state.current = idx;
   state._recoverAt = 0;
-  if (!urlOverride) state._triedProxy = false;
+  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; }
   const url = urlOverride || entry.url;
   stopPlayback();
   els.video.removeAttribute("src");
@@ -803,7 +835,7 @@ async function loadFromUrl(url) {
   setStatus("Fetching…");
   // fetch() is blockable mixed content: http:// from an https page always
   // fails. Try direct, then proxied, before giving up.
-  const attempts = state.useProxy ? [url, proxify(url)] : [url];
+  const attempts = state.useProxy ? [url, ...proxyChain(url, "GET")] : [url];
   let lastErr = null;
   for (const target of attempts) {
     try {
