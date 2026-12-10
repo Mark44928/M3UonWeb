@@ -12,7 +12,10 @@ def main() -> int:
     readme = open("README.md", encoding="utf-8").read()
 
     css_themes = set(re.findall(r'\[data-theme="([a-z]+)"\]', css))
-    options = set(re.findall(r'<option value="([a-z]+)">', html))
+    # Only the theme <select> counts; scope to its block so other
+    # selects (sort, group filter are JS-built) don't pollute the set.
+    theme_block = re.search(r'<select id="theme-sel"[^>]*>(.*?)</select>', html, re.S)
+    options = set(re.findall(r'<option value="([a-z]+)">', theme_block.group(1) if theme_block else ""))
     js_match = re.search(r'const THEMES = \[([^\]]+)\]', js)
     js_themes = set(re.findall(r'"([a-z]+)"', js_match.group(1))) if js_match else set()
 

@@ -9,6 +9,8 @@ const code = src.slice(0, cut);
 const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED };");
 const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED } = fn();
 
+function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
+
 let passed = 0, failed = 0;
 function check(label, cond) {
   try { assert.ok(cond, label); passed++; } catch (e) { failed++; console.log("FAIL:", e.message); }
@@ -190,7 +192,7 @@ check("wakelock pending guard", src.includes("wakeLockPending") && src.includes(
 check("sw reload loop-guarded", src.includes('sessionStorage.getItem("m3u-sw-reload")') && src.includes('sessionStorage.setItem("m3u-sw-reload", location.pathname)'));
 check("sw waiting asked to activate", src.includes('waiting.postMessage({ type: "SKIP_WAITING" })') && swSrc.includes('event.data.type === "SKIP_WAITING"'));
 check("sw periodic update check", src.includes("reg.update().catch"));
-check("sw cache bumped v4", swSrc.includes('"m3uonweb-v4"') || swSrc.includes('"m3uonweb-v5"'));
+check("sw cache bumped v4+", /"m3uonweb-v[4-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 check("export url revoked once", src.includes("if (exportUrl === url)"));
 
 // ---- Logos, Recent cap, More options ----
@@ -218,7 +220,65 @@ check("more panel actions", src.includes("Hide channel") && src.includes("Hide g
 check("more panel track pickers", src.includes("getTracksFor") && src.includes("hls.audioTrack") && src.includes("hls.subtitleTrack") && src.includes("hls.currentLevel"));
 check("more panel toggles mirror", src.includes('id="more-logos"') && src.includes('id="more-shuffle"') && src.includes('id="more-autoskip"') && src.includes('id="more-proxy"'));
 check("escape closes more panel", src.includes('ev.key === "Escape" && state.moreOpen'));
-check("sw cache bumped v5", swSrc.includes('"m3uonweb-v5"'));
+check("sw cache bumped v5+", /"m3uonweb-v[5-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
+
+// ---- Polish pass ----
+const sortFixture = [mkEntry("Zeta", "B"), mkEntry("Alpha", "A"), mkEntry("Mid", "A"), mkEntry("Beta", "B")];
+check("sort default groups az, order kept", groupEntries(sortFixture).map(([g]) => g).join() === "A,B" && groupEntries(sortFixture)[0][1].map((e) => e.name).join() === "Alpha,Mid");
+check("sort az sorts inside groups", groupEntries(sortFixture, "az")[1][1].map((e) => e.name).join() === "Beta,Zeta");
+check("sort group-order keeps first-seen", groupEntries(sortFixture, "group-order").map(([g]) => g).join() === "B,A");
+check("sort reverse flips list", groupEntries(sortFixture, "reverse")[0][1][0].name === "Beta");
+check("share uses canShare then clipboard", src.includes("navigator.canShare") && src.includes("navigator.share(data)") && src.includes("navigator.clipboard.writeText(e.url)"));
+check("share button wired", src.includes('els.shareBtn.addEventListener("click", () => shareCurrent())') && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="share-btn"'));
+check("sort + view controls wired", src.includes('els.sortSel.addEventListener("change"') && src.includes('els.viewBtn.addEventListener("click"') && src.includes('storageGet("m3u-sort"') && src.includes('storageGet("m3u-view"'));
+check("grid view CSS", readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes('[data-view="grid"]') && src.includes("function applyViewMode(mode)"));
+check("now logo badge", src.includes('els.nowLogo') && src.includes('logoHtml(e, "logo-lg")'));
+check("status auto-clear transient only", src.includes("let _statusTimer") && src.includes("clearTimeout(_statusTimer)") && src.includes("3500"));
+check("volume persisted + slider", src.includes('storageGet("m3u-volume"') && src.includes('id="more-volume"') && src.includes("function applyVolume(v)"));
+check("gestures toggle persisted", src.includes('storageGet("m3u-gestures"') && src.includes('id="more-gestures"'));
+check("swipe channel change on video only", src.includes("initVideoGestures") && src.includes('ev.target !== v') && src.includes("step(dx < 0 ? 1 : -1)"));
+check("swipe volume + doubletap", src.includes("applyVolume(cur + (dy < 0 ? 0.1 : -0.1))") && src.includes("now - lastTapAt < 350"));
+check("keyboard help + extra keys", src.includes("setHelpOpen") && src.includes('ev.key === "m"') && src.includes('ev.key === "f"') && src.includes('ev.key === "p"') && src.includes('ev.key === "?"'));
+check("install prompt captured", src.includes('window.addEventListener("beforeinstallprompt"') && src.includes("_installPrompt.prompt()"));
+check("no-results empty state", src.includes('id="clear-filters"') && src.includes("No channels match your search"));
+check("skeleton for large playlists", src.includes("text.length > 200000") && src.includes('class="skeleton"'));
+check("count shows filtered + hidden", src.includes("showing ${view.length}") && src.includes("${hiddenN} hidden"));
+check("sw cache bumped v6+", /"m3uonweb-v[6-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
+
+// ---- Hideable sidebar ----
+const cssSrc = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+const shellSrc = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+check("sidebar state persisted", src.includes('storageGet("m3u-sidebar", "shown")') && src.includes('storageSet("m3u-sidebar"'));
+check("sidebar toggle aria", shellSrc.includes('id="sidebar-show"') && shellSrc.includes("aria-controls=\"sidebar\"") && shellSrc.includes('id="sidebar-hide"'));
+check("sidebar rail markup", shellSrc.includes('id="sidebar-rail"') && shellSrc.includes('id="rail-now"') && shellSrc.includes('id="sidebar-scrim"'));
+check("sidebar hidden CSS rail", cssSrc.includes('[data-sidebar="hidden"] main{grid-template-columns:48px 1fr}') && cssSrc.includes("#sidebar-rail"));
+check("sidebar mobile drawer CSS", cssSrc.includes('[data-sidebar-open="true"] aside') && cssSrc.includes("#sidebar-scrim"));
+check("sidebar apply fn + status", src.includes("function applySidebarHidden(hidden, opts)") && src.includes("Channel list hidden"));
+check("sidebar overlay fn", src.includes("function setSidebarOverlay(open)") && src.includes("data-sidebar-open"));
+check("sidebar auto-expand on load", src.includes("if (state.sidebarHidden) applySidebarHidden(false, { silent: true });"));
+check("sidebar Ctrl+B shortcut", src.includes('(ev.ctrlKey || ev.metaKey) && (ev.key === "b" || ev.key === "B")'));
+check("sidebar Escape closes drawer", src.includes('ev.key === "Escape" && state.sidebarOverlayOpen'));
+check("sidebar edge swipe", src.includes("initEdgeSwipe") && src.includes("sx <= 28 && dx > 56"));
+check("sidebar More toggle", src.includes('id="more-sidebar"') && src.includes('id === "more-sidebar"'));
+check("rail now-playing text", src.includes("els.railNow") && src.includes("els.railNow.textContent = e.name;"));
+check("list scroll preserved on render", src.includes("const prevScroll = els.list ? els.list.scrollTop : 0;") && src.includes("els.list.scrollTop = prevScroll;"));
+check("playing row scrolled into view", src.includes('row.scrollIntoView({ block: "nearest" })'));
+check("sw cache bumped v7", swSrc.includes('"m3uonweb-v7"') || swSrc.includes('"m3uonweb-v8"'));
+
+// ---- Tablet + narrow phone layouts ----
+check("compact breakpoint fn", src.includes("function isCompactWidth()") && src.includes('"(max-width:599px)"'));
+check("mobile covers compact+medium", src.includes('"(min-width:600px) and (max-width:839px)"'));
+check("sheet peek markup", shellSrc.includes('id="sheet-peek"') && shellSrc.includes('id="sheet-handle"') && shellSrc.includes('id="sheet-now"') && shellSrc.includes('id="sheet-close"'));
+check("sheet peek wired", src.includes('els.sheetPeek.addEventListener("click"') && src.includes('sheetCloseBtn.addEventListener("click"'));
+check("compact sheet CSS", cssSrc.includes("@media(max-width:599px)") && cssSrc.includes("#sheet-peek{display:flex") && cssSrc.includes("[data-sidebar-open=\"true\"] aside{display:flex;position:fixed;left:0;right:0;bottom:0"));
+check("medium drawer CSS", cssSrc.includes("@media(min-width:600px) and (max-width:839px)") && cssSrc.includes("width:min(70vw,400px)"));
+check("expanded two-pane CSS", cssSrc.includes("@media(min-width:840px) and (max-width:1199px)") && cssSrc.includes("grid-template-columns:minmax(300px,360px) minmax(0,1fr)"));
+check("large desktop CSS", cssSrc.includes("@media(min-width:1200px)") && cssSrc.includes("grid-template-columns:380px minmax(0,1fr)"));
+check("tablet large targets", cssSrc.includes("@media(pointer:coarse) and (min-width:600px)") && cssSrc.includes("min-height:52px"));
+check("sheet swipe open/close", src.includes("py - ev.clientY > 36") && src.includes("dy > 48 && dy > dx * 1.4"));
+check("sheet now-playing label", src.includes("els.sheetNow.textContent = e.name;") && src.includes('logoHtml(e, "logo-sm")'));
+check("breakpoint change cleanup", src.includes('window.matchMedia("(max-width:839px)")') && src.includes("onBreakpoint"));
+check("sw cache bumped v8", swSrc.includes('"m3uonweb-v8"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

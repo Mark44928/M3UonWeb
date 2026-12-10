@@ -178,14 +178,33 @@ function exportM3U(entries) {
   return lines.join("\n") + "\n";
 }
 
-function groupEntries(entries) {
+function groupEntries(entries, sortMode) {
   const map = new Map();
   for (const e of entries) {
     const g = e.group || "Ungrouped";
     if (!map.has(g)) map.set(g, []);
     map.get(g).push(e);
   }
-  return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  // "reverse": whole list flipped (groups reversed too, stable).
+  const list = sortMode === "reverse" ? [...entries].reverse() : entries;
+  const ordered = new Map();
+  for (const e of list) {
+    const g = e.group || "Ungrouped";
+    if (!ordered.has(g)) ordered.set(g, []);
+    ordered.get(g).push(e);
+  }
+  const grouped = Array.from(ordered.entries());
+  // Default: groups A-Z, channels in playlist order. "az": sort channels
+  // inside each group too. "group-order": keep first-seen group order.
+  if (sortMode !== "group-order" && sortMode !== "reverse") grouped.sort((a, b) => a[0].localeCompare(b[0]));
+  if (sortMode === "az") {
+    for (const [, items] of grouped) items.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return grouped;
+}
+
+function isGridView() {
+  return typeof document !== "undefined" && document.documentElement && document.documentElement.getAttribute("data-view") === "grid";
 }
 
 // ---------- safe storage (file:// on Android Chrome has an opaque origin;
@@ -271,8 +290,15 @@ const state = {
   autoSkip: true,
   useProxy: storageGet("m3u-proxy", "1") !== "0",
   showLogos: storageGet("m3u-show-logos", "1") !== "0",
+  sortMode: storageGet("m3u-sort", "playlist"),
+  viewMode: storageGet("m3u-view", "list"),
+  volume: Number(storageGet("m3u-volume", "0.7")),
+  gestures: storageGet("m3u-gestures", "1") !== "0",
+  sidebarHidden: storageGet("m3u-sidebar", "shown") === "hidden",
+  sidebarOverlayOpen: false,
   recentExpanded: false,
   moreOpen: false,
+  helpOpen: false,
   _chainWasUser: false,
   _triedProxy: false,
   _favOnly: false,
@@ -315,7 +341,21 @@ const els = {
   recent: el("recent"),
   fetchHistoryEl: el("fetch-history"),
   moreBtn: el("more-btn"),
-  morePanel: el("more-panel")
+  morePanel: el("more-panel"),
+  sidebar: el("sidebar"),
+  sidebarRail: el("sidebar-rail"),
+  sidebarShow: el("sidebar-show"),
+  sidebarHide: el("sidebar-hide"),
+  sidebarScrim: el("sidebar-scrim"),
+  railNow: el("rail-now"),
+  sheetPeek: el("sheet-peek"),
+  sheetNow: el("sheet-now"),
+  sheetNowLogo: el("sheet-now-logo"),
+  nowLogo: el("now-logo"),
+  shareBtn: el("share-btn"),
+  sortSel: el("sort-sel"),
+  viewBtn: el("view-btn"),
+  helpPanel: el("help-panel")
 };
 
 function saveFavs() {
@@ -390,8 +430,17 @@ function keyOf(entry) {
   return entry.url;
 }
 
-function setStatus(msg) {
+let _statusTimer = null;
+function setStatus(msg, sticky) {
   els.status.textContent = msg;
+  if (_statusTimer) { clearTimeout(_statusTimer); _statusTimer = null; }
+  // Transient confirmations fade after 3.5s; failures stay until the
+  // next status replaces them (they carry the recovery info).
+  if (msg && !sticky && !/fail|error|blocked|too large|unreachable|stalled/i.test(msg)) {
+    _statusTimer = setTimeout(() => {
+      if (els.status.textContent === msg) els.status.textContent = "";
+    }, 3500);
+  }
 }
 
 // ---------- rendering ----------
@@ -420,15 +469,24 @@ function escapeHtml(s) {
 }
 
 function renderList() {
-  const groups = groupEntries(visibleEntries());
+  // Preserve scroll across re-renders (favorite toggles, hide, etc.)
+  // so the list doesn't jump back to the top mid-browse.
+  const prevScroll = els.list ? els.list.scrollTop : 0;
+  const view = visibleEntries();
+  const groups = groupEntries(view, state.sortMode);
   const total = state.entries.length;
-  els.count.textContent = total ? `${state.entries.length} channels` : "";
+  const hiddenN = hiddenCount();
+  els.count.textContent = total ? `${total} channels${view.length !== total && total ? ` · showing ${view.length}` : ""}${hiddenN ? ` · ${hiddenN} hidden` : ""}` : "";
   if (!total) {
     els.list.innerHTML = "";
     els.emptyState.style.display = "";
     return;
   }
   els.emptyState.style.display = "none";
+  if (!view.length) {
+    els.list.innerHTML = `<div class="no-results"><p>No channels match your search${state.filterGroup ? " in this group" : ""}.</p><button type="button" id="clear-filters">Clear search &amp; filters</button></div>`;
+    return;
+  }
   const indexOf = new Map(state.entries.map((e, i) => [e, i]));
   let html = "";
   for (const [group, items] of groups) {
@@ -437,11 +495,12 @@ function renderList() {
       const idx = indexOf.get(e);
       const active = idx === state.current ? " active" : "";
       const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
-      const logo = state.showLogos ? logoHtml(e) : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
+      const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
       html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
     }
   }
   els.list.innerHTML = html;
+  if (prevScroll && els.list.scrollHeight > prevScroll) els.list.scrollTop = prevScroll;
 }
 
 function renderGroups() {
@@ -483,13 +542,23 @@ function renderNow() {
     els.nowTitle.textContent = "Nothing playing";
     els.nowMeta.textContent = state.entries.length ? "Pick a channel from the list" : "Load an M3U playlist to begin";
     els.favBtn.disabled = true;
-    return;
+    if (els.nowLogo) els.nowLogo.innerHTML = "";
+    if (els.shareBtn) els.shareBtn.disabled = true;
+    if (els.railNow) els.railNow.textContent = "";
+  if (els.sheetNow) els.sheetNow.textContent = "Nothing playing";
+  if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = "";
+  return;
   }
+  if (els.railNow) els.railNow.textContent = e.name;
+  if (els.sheetNow) els.sheetNow.textContent = e.name;
+  if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = state.showLogos ? logoHtml(e, "logo-sm") : `<span class="logo logo-sm ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
   els.nowTitle.textContent = e.name;
   els.nowMeta.textContent = e.group ? `${e.group} · ${e.url}` : e.url;
   els.favBtn.disabled = false;
   els.favBtn.textContent = state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite";
   els.favBtn.classList.toggle("on", state.favorites.has(keyOf(e)));
+  if (els.nowLogo) els.nowLogo.innerHTML = state.showLogos ? logoHtml(e, "logo-lg") : `<span class="logo logo-lg ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
+  if (els.shareBtn) els.shareBtn.disabled = false;
   updateMediaSession();
   renderMorePanel();
 }
@@ -616,6 +685,7 @@ function renderMorePanel() {
     html += `<div class="more-actions">`;
     html += `<button type="button" id="more-hide-chan">Hide channel</button>`;
     if (e.group) html += `<button type="button" id="more-hide-group">Hide group “${escapeHtml(e.group)}”</button>`;
+    html += `<button type="button" id="more-share">Share channel</button>`;
     html += `<button type="button" id="more-copy-url">Copy stream URL</button>`;
     html += `<button type="button" id="more-fav">${state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite"}</button>`;
     html += `</div>`;
@@ -630,8 +700,13 @@ function renderMorePanel() {
     + `<button type="button" id="more-shuffle" class="${state.shuffle ? "on" : ""}" aria-pressed="${state.shuffle}">Shuffle ${state.shuffle ? "on" : "off"}</button>`
     + `<button type="button" id="more-autoskip" class="${state.autoSkip ? "on" : ""}" aria-pressed="${state.autoSkip}">Auto-skip ${state.autoSkip ? "on" : "off"}</button>`
     + `<button type="button" id="more-proxy" class="${state.useProxy ? "on" : ""}" aria-pressed="${state.useProxy}">Proxy ${state.useProxy ? "on" : "off"}</button>`
+    + `<button type="button" id="more-grid" class="${state.viewMode === "grid" ? "on" : ""}" aria-pressed="${state.viewMode === "grid"}">${state.viewMode === "grid" ? "Grid view" : "List view"}</button>`
+    + `<button type="button" id="more-gestures" class="${state.gestures ? "on" : ""}" aria-pressed="${state.gestures}">Swipes ${state.gestures ? "on" : "off"}</button>`
+    + `<button type="button" id="more-sidebar" class="${state.sidebarHidden ? "on" : ""}" aria-pressed="${state.sidebarHidden}">${state.sidebarHidden ? "Sidebar hidden" : "Hide sidebar"}</button>`
     + `</span></div>`;
+  html += `<div class="more-row"><span class="more-label">Volume</span><input type="range" id="more-volume" min="0" max="100" step="5" value="${Math.round((isFinite(state.volume) ? state.volume : 0.7) * 100)}" aria-label="Volume"></div>`;
   html += `<div class="more-actions">`;
+  if (_installPrompt) html += `<button type="button" id="more-install">Install app</button>`;
   if (hiddenN > 0) html += `<button type="button" id="more-unhide">Show hidden (${hiddenN})</button>`;
   if (state.recent.length) html += `<button type="button" id="more-clear-recent">Clear recent</button>`;
   if (state.favorites.size) html += `<button type="button" id="more-clear-favs">Clear favorites</button>`;
@@ -1158,6 +1233,18 @@ function playIndex(idx, userInitiated) {
   // playback progress, see the watchdog) resets it.
   if (userInitiated) state._skipChain = 0;
   play(e, idx);
+  // Keyboard/gesture zaps keep the playing row in view without
+  // fighting a manual scroll (only when the row is off-screen).
+  if (!state.sidebarHidden && els.list) {
+    requestAnimationFrame(() => {
+      const row = els.list.querySelector('.chan[data-idx="' + idx + '"]');
+      if (row && typeof row.scrollIntoView === "function") {
+        const lr = els.list.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        if (rr.bottom < lr.top || rr.top > lr.bottom) row.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
 }
 
 function artworkTypeFor(src) {
@@ -1273,6 +1360,53 @@ function step(dir, opts) {
 
 // ---------- loading ----------
 
+function applySidebarHidden(hidden, opts) {
+  state.sidebarHidden = !!hidden;
+  storageSet("m3u-sidebar", hidden ? "hidden" : "shown");
+  document.documentElement.setAttribute("data-sidebar", hidden ? "hidden" : "shown");
+  if (els.sidebarShow) {
+    els.sidebarShow.setAttribute("aria-expanded", hidden ? "false" : "true");
+    els.sidebarShow.setAttribute("aria-label", hidden ? "Show channel list" : "Hide channel list");
+  }
+  if (els.sidebarHide) els.sidebarHide.setAttribute("aria-expanded", hidden ? "false" : "true");
+  if (hidden && state.sidebarOverlayOpen) setSidebarOverlay(false);
+  if (state.moreOpen) renderMorePanel();
+  if (!(opts && opts.silent)) setStatus(hidden ? "Channel list hidden — tap ☰ to bring it back" : "Channel list shown");
+}
+
+function isCompactWidth() {
+  return !!(window.matchMedia && window.matchMedia("(max-width:599px)").matches);
+}
+
+function isSidebarMobile() {
+  // Compact = phone portrait (bottom sheet). Medium = tablet portrait
+  // / foldable (rail + drawer). Both use the overlay toggle instead
+  // of the desktop hidden-rail. Expanded+ gets the two-pane rail.
+  return isCompactWidth() || !!(window.matchMedia && window.matchMedia("(min-width:600px) and (max-width:839px)").matches);
+}
+
+function setSidebarOverlay(open) {
+  state.sidebarOverlayOpen = !!open;
+  document.documentElement.setAttribute("data-sidebar-open", open ? "true" : "false");
+  if (els.sidebarScrim) els.sidebarScrim.hidden = !open;
+  if (els.sidebarShow) els.sidebarShow.setAttribute("aria-expanded", open ? "true" : "false");
+  if (els.sheetPeek) els.sheetPeek.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    const f = els.sidebar ? els.sidebar.querySelector("#sheet-close, #sidebar-hide, #search") : null;
+    if (f && f.focus) f.focus();
+  } else if (els.sidebarShow && els.sidebarShow.focus) {
+    els.sidebarShow.focus();
+  }
+}
+
+function toggleSidebar() {
+  if (isSidebarMobile()) {
+    setSidebarOverlay(!state.sidebarOverlayOpen);
+    return;
+  }
+  applySidebarHidden(!state.sidebarHidden);
+}
+
 function loadEntries(entries, label) {
   // New playlist supersedes any in-flight URL fetch and any pending
   // auto-skip from the old list.
@@ -1286,6 +1420,10 @@ function loadEntries(entries, label) {
   state.filterText = "";
   state._favOnly = false;
   els.search.value = "";
+  // A fresh playlist always lands visible: hiding the list right
+  // after loading one reads as "nothing happened".
+  if (state.sidebarHidden) applySidebarHidden(false, { silent: true });
+  if (state.sidebarOverlayOpen) setSidebarOverlay(false);
   renderGroups();
   renderList();
   renderRecent();
@@ -1298,7 +1436,17 @@ function loadEntries(entries, label) {
 }
 
 function loadFromText(text, label, base) {
-  loadEntries(parseM3U(text, base), label || "Playlist");
+  // Brief skeleton while a large playlist parses (10k+ lines can
+  // jank the tab); cleared by loadEntries on the next frame for
+  // small files so there's no flash.
+  const isLarge = typeof text === "string" && text.length > 200000;
+  if (isLarge && els.list) {
+    els.list.innerHTML = `<div class="skeleton" aria-hidden="true">${`<button class="chan" tabindex="-1"><span class="logo ph"></span><span class="chan-name">Loading channels…</span></button>`.repeat(6)}</div>`;
+    els.count.textContent = "Loading channels…";
+  }
+  const run = () => loadEntries(parseM3U(text, base), label || "Playlist");
+  if (isLarge) setTimeout(run, 30);
+  else run();
 }
 
 const MAX_PLAYLIST_BYTES = 20 * 1024 * 1024;
@@ -1472,6 +1620,60 @@ async function copyCurrentUrl() {
   }
 }
 
+async function shareCurrent() {
+  const e = currentEntry();
+  if (!e) return;
+  const data = { title: e.name, text: e.name, url: e.url };
+  try {
+    if (navigator.canShare && navigator.canShare(data)) {
+      await navigator.share(data);
+      setStatus("Shared");
+      return;
+    }
+    if (navigator.share && (!navigator.canShare || navigator.canShare(data) !== false)) {
+      await navigator.share(data);
+      setStatus("Shared");
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === "AbortError") return; // user dismissed the sheet
+    // fall through to clipboard
+  }
+  try {
+    await navigator.clipboard.writeText(e.url);
+    setStatus("Share unavailable here — stream URL copied instead");
+  } catch (err) {
+    setStatus("Share blocked — long-press the URL in Now playing to copy it");
+  }
+}
+
+function applyVolume(v) {
+  const vol = Math.min(1, Math.max(0, Number(v)));
+  if (!isFinite(vol)) return;
+  state.volume = vol;
+  els.video.volume = vol;
+  if (vol > 0) els.video.muted = false;
+  storageSet("m3u-volume", String(vol));
+}
+
+function applyViewMode(mode) {
+  state.viewMode = mode === "grid" ? "grid" : "list";
+  document.documentElement.setAttribute("data-view", state.viewMode);
+  storageSet("m3u-view", state.viewMode);
+  if (els.viewBtn) {
+    els.viewBtn.textContent = state.viewMode === "grid" ? "☰ List" : "▦ Grid";
+    els.viewBtn.setAttribute("aria-pressed", state.viewMode === "grid" ? "true" : "false");
+  }
+  renderList();
+}
+
+function applySortMode(mode) {
+  state.sortMode = ["playlist", "az", "group-order", "reverse"].includes(mode) ? mode : "playlist";
+  storageSet("m3u-sort", state.sortMode);
+  if (els.sortSel) els.sortSel.value = state.sortMode;
+  renderList();
+}
+
 if (els.moreBtn) els.moreBtn.addEventListener("click", () => setMoreOpen(!state.moreOpen));
 if (els.morePanel) {
   els.morePanel.addEventListener("click", (ev) => {
@@ -1480,6 +1682,7 @@ if (els.morePanel) {
     if (id === "more-close") setMoreOpen(false);
     else if (id === "more-hide-chan") hideCurrentChannel();
     else if (id === "more-hide-group") hideCurrentGroup();
+    else if (id === "more-share") shareCurrent();
     else if (id === "more-copy-url") copyCurrentUrl();
     else if (id === "more-fav") { els.favBtn && els.favBtn.click(); }
     else if (id === "more-logos") {
@@ -1490,6 +1693,24 @@ if (els.morePanel) {
     } else if (id === "more-shuffle") { els.shuffleBtn && els.shuffleBtn.click(); renderMorePanel(); }
     else if (id === "more-autoskip") { els.autoskipBtn && els.autoskipBtn.click(); renderMorePanel(); }
     else if (id === "more-proxy") { els.proxyBtn && els.proxyBtn.click(); renderMorePanel(); }
+    else if (id === "more-grid") { applyViewMode(state.viewMode === "grid" ? "list" : "grid"); renderMorePanel(); }
+    else if (id === "more-gestures") {
+      state.gestures = !state.gestures;
+      storageSet("m3u-gestures", state.gestures ? "1" : "0");
+      renderMorePanel();
+      setStatus(state.gestures ? "Swipe gestures on" : "Swipe gestures off");
+    }
+    else if (id === "more-sidebar") { toggleSidebar(); renderMorePanel(); }
+    else if (id === "more-install") {
+      if (_installPrompt) {
+        _installPrompt.prompt();
+        _installPrompt.userChoice.then((choice) => {
+          setStatus(choice && choice.outcome === "accepted" ? "Installing…" : "Install dismissed");
+          _installPrompt = null;
+          renderMorePanel();
+        }).catch(() => { _installPrompt = null; renderMorePanel(); });
+      } else setStatus("Install is not available here — use your browser menu → Install app");
+    }
     else if (id === "more-unhide") unhideAll();
     else if (id === "more-clear-recent") {
       state.recent = []; state.recentExpanded = false; saveRecent(); renderRecent(); renderMorePanel();
@@ -1508,6 +1729,10 @@ if (els.morePanel) {
     if (elx.id === "more-audio") setAudioTrack(v);
     else if (elx.id === "more-subs") setSubtitleTrack(v);
     else if (elx.id === "more-quality") setQualityLevel(v);
+    else if (elx.id === "more-volume") applyVolume(v / 100);
+  });
+  els.morePanel.addEventListener("input", (ev) => {
+    if (ev.target && ev.target.id === "more-volume") applyVolume(Number(ev.target.value) / 100);
   });
 }
 document.addEventListener("keydown", (ev) => {
@@ -1547,6 +1772,10 @@ els.favBtn.addEventListener("click", () => {
   renderList();
   renderNow();
 });
+
+if (els.shareBtn) els.shareBtn.addEventListener("click", () => shareCurrent());
+if (els.sortSel) els.sortSel.addEventListener("change", () => applySortMode(els.sortSel.value));
+if (els.viewBtn) els.viewBtn.addEventListener("click", () => applyViewMode(state.viewMode === "grid" ? "list" : "grid"));
 
 el("open-file").addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", async () => {
@@ -1605,6 +1834,16 @@ document.addEventListener("drop", async (ev) => {
 });
 
 document.addEventListener("keydown", (ev) => {
+  // Ctrl/Cmd+B toggles the sidebar everywhere except while typing
+  // (the standard VS Code/Discord convention); Escape closes the
+  // mobile drawer first, then the More panel.
+  if ((ev.ctrlKey || ev.metaKey) && (ev.key === "b" || ev.key === "B")) {
+    const t0 = ev.target;
+    const typing = t0 === els.search || t0 === els.urlInput || t0 === el("paste-area") || (t0 && typeof t0 === "object" && (t0.tagName === "TEXTAREA" || t0.isContentEditable));
+    if (!typing) { ev.preventDefault(); toggleSidebar(); }
+    return;
+  }
+  if (ev.key === "Escape" && state.sidebarOverlayOpen) { setSidebarOverlay(false); return; }
   const t = ev.target;
   if (t === els.search || t === els.urlInput || t === el("paste-area")) return;
   if (t && typeof t === "object" && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -1614,6 +1853,13 @@ document.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     if (els.video.paused) attemptPlay(); else els.video.pause();
   }
+  else if (ev.key === "m" || ev.key === "M") {
+    els.video.muted = !els.video.muted;
+    setStatus(els.video.muted ? "Muted" : "Unmuted");
+  }
+  else if (ev.key === "f" || ev.key === "F") toggleFullscreenSafe();
+  else if (ev.key === "p" || ev.key === "P") togglePipSafe();
+  else if (ev.key === "?") setHelpOpen(!state.helpOpen);
 });
 
 els.video.addEventListener("error", () => {
@@ -1753,7 +1999,201 @@ if (els.fetchHistoryEl) {
   });
 }
 
+// ---------- Polish: gestures, help, install ----------
+
+function setHelpOpen(open) {
+  state.helpOpen = open;
+  if (els.helpPanel) {
+    els.helpPanel.hidden = !open;
+    if (open) els.helpPanel.innerHTML = `<div class="more-head"><strong>Keyboard &amp; gestures</strong><button type="button" class="hist-rm" id="help-close" aria-label="Close help">×</button></div>`
+      + `<p class="more-note">Space play/pause · ←/→ previous/next channel · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
+      + `<p class="more-note">On the video: swipe left/right changes channel, swipe up/down changes volume, double-tap toggles play, swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Gestures can be turned off in More options.</p>`;
+  }
+}
+if (els.helpPanel) els.helpPanel.addEventListener("click", (ev) => {
+  if (ev.target && ev.target.id === "help-close") setHelpOpen(false);
+});
+
+function toggleFullscreenSafe() {
+  const doc = document;
+  if (doc.fullscreenElement) { doc.exitFullscreen && doc.exitFullscreen().catch(() => {}); return; }
+  const root = els.stage || doc.documentElement;
+  if (root.requestFullscreen) root.requestFullscreen().catch(() => setStatus("Fullscreen is not available here"));
+  else if (els.video.webkitEnterFullscreen) els.video.webkitEnterFullscreen();
+}
+
+function togglePipSafe() {
+  if (els.pipBtn) els.pipBtn.click();
+}
+
+// Video-area gestures: horizontal swipe = channel, vertical = volume,
+// double-tap = play/pause. Only touch pointers, only on the video
+// surface (never on native controls), with a dead zone so seek-bar
+// drags and scrolls are untouched. Video.js/Shaka pattern: gestures
+// supplement visible controls, never replace them.
+(function initVideoGestures() {
+  const v = els.video;
+  if (!v || !els.stage) return;
+  let sx = 0, sy = 0, st = 0, tracking = false, lastTapAt = 0, lastTapX = 0;
+  const onControls = (elx) => !!(elx && elx.closest && (elx.closest("button") || elx.closest("input") || elx.closest("select") || elx.closest("a")));
+  els.stage.addEventListener("pointerdown", (ev) => {
+    if (!state.gestures) return;
+    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return;
+    if (onControls(ev.target)) return;
+    if (ev.target !== v) return;
+    sx = ev.clientX; sy = ev.clientY; st = Date.now(); tracking = true;
+  }, { passive: true });
+  els.stage.addEventListener("pointerup", (ev) => {
+    if (!tracking) return;
+    tracking = false;
+    if (!state.gestures || state.current < 0) return;
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+    const now = Date.now();
+    const isTap = Math.max(adx, ady) < 24 && now - st < 350;
+    if (!isTap) {
+      if (adx > 64 && adx > ady * 1.6) {
+        state._skipChain = 0;
+        step(dx < 0 ? 1 : -1);
+        setStatus(dx < 0 ? "Next channel" : "Previous channel");
+      } else if (ady > 48 && ady > adx * 1.6) {
+        const cur = isFinite(els.video.volume) ? els.video.volume : 0.7;
+        applyVolume(cur + (dy < 0 ? 0.1 : -0.1));
+        setStatus("Volume " + Math.round(els.video.volume * 100) + "%");
+      }
+      return;
+    }
+    // Double-tap: play/pause (delayed single tap would fight native
+    // controls, so single taps are left entirely to the browser).
+    if (now - lastTapAt < 350 && Math.abs(ev.clientX - lastTapX) < 60) {
+      lastTapAt = 0;
+      if (els.video.paused) attemptPlay(); else els.video.pause();
+      setStatus(els.video.paused ? "Paused" : "Playing");
+    } else {
+      lastTapAt = now; lastTapX = ev.clientX;
+    }
+  }, { passive: true });
+  els.stage.addEventListener("pointercancel", () => { tracking = false; }, { passive: true });
+})();
+
+// PWA install prompt (Android Chrome): capture, offer via status once.
+let _installPrompt = null;
+window.addEventListener("beforeinstallprompt", (ev) => {
+  ev.preventDefault();
+  _installPrompt = ev;
+  setStatus("Install M3UonWeb? Use your browser menu → Install app, or tap Install in More options.");
+  if (els.morePanel && state.moreOpen) renderMorePanel();
+});
+window.addEventListener("appinstalled", () => { _installPrompt = null; setStatus("Installed — find M3UonWeb on your home screen"); });
+
+// Clear-filters button inside the no-results empty state.
+els.list.addEventListener("click", (ev) => {
+  if (ev.target && ev.target.id === "clear-filters") {
+    state.filterText = ""; state.filterGroup = ""; state._favOnly = false;
+    els.search.value = "";
+    renderGroups(); renderList();
+  }
+});
+
+// ---------- Hideable sidebar wiring ----------
+
+if (els.sidebarHide) els.sidebarHide.addEventListener("click", () => toggleSidebar());
+if (els.sidebarShow) els.sidebarShow.addEventListener("click", () => toggleSidebar());
+if (els.sheetPeek) els.sheetPeek.addEventListener("click", () => setSidebarOverlay(true));
+if (els.sidebarScrim) els.sidebarScrim.addEventListener("click", () => setSidebarOverlay(false));
+const sheetCloseBtn = el("sheet-close");
+if (sheetCloseBtn) sheetCloseBtn.addEventListener("click", () => setSidebarOverlay(false));
+
+// Selecting a channel from the mobile drawer closes it (desktop
+// rail mode keeps the list visible after a pick).
+els.list.addEventListener("click", (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest(".chan") : null;
+  if (btn && isSidebarMobile() && state.sidebarOverlayOpen) setSidebarOverlay(false);
+});
+
+// Claimed-edge swipe on mobile: rightward from the left edge opens
+// the drawer, leftward from inside it closes. Small dead zone so it
+// never fights the video swipe gestures (different target).
+// Compact phones additionally get sheet swipes: up from the peek bar
+// opens, down from the sheet handle closes.
+(function initEdgeSwipe() {
+  let sx = 0, sy = 0, tracking = false;
+  document.addEventListener("pointerdown", (ev) => {
+    if (!isSidebarMobile() || !state.gestures) return;
+    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return;
+    const t = ev.target;
+    if (t && t.closest && (t.closest("button") || t.closest("input") || t.closest("select") || t.closest("textarea"))) return;
+    sx = ev.clientX; sy = ev.clientY; tracking = true;
+  }, { passive: true });
+  document.addEventListener("pointerup", (ev) => {
+    if (!tracking) return;
+    tracking = false;
+    const dx = ev.clientX - sx, dy = Math.abs(ev.clientY - sy);
+    if (dy > Math.abs(dx)) return;
+    if (!state.sidebarOverlayOpen && sx <= 28 && dx > 56) setSidebarOverlay(true);
+    else if (state.sidebarOverlayOpen && dx < -56) setSidebarOverlay(false);
+  }, { passive: true });
+  document.addEventListener("pointercancel", () => { tracking = false; }, { passive: true });
+
+  // Sheet vertical swipes (compact only): up on the peek opens,
+  // down anywhere on the open sheet's top area closes.
+  if (els.sheetPeek) {
+    let py = 0, ptracking = false;
+    els.sheetPeek.addEventListener("pointerdown", (ev) => {
+      if (!isCompactWidth() || !state.gestures) return;
+      if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return;
+      py = ev.clientY; ptracking = true;
+    }, { passive: true });
+    els.sheetPeek.addEventListener("pointerup", (ev) => {
+      if (!ptracking) return;
+      ptracking = false;
+      if (py - ev.clientY > 36) setSidebarOverlay(true);
+    }, { passive: true });
+    els.sheetPeek.addEventListener("pointercancel", () => { ptracking = false; }, { passive: true });
+  }
+  if (els.sidebar) {
+    let cy = 0, cx = 0, ctracking = false;
+    els.sidebar.addEventListener("pointerdown", (ev) => {
+      if (!isCompactWidth() || !state.sidebarOverlayOpen || !state.gestures) return;
+      if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return;
+      const t = ev.target;
+      if (t && t.closest && (t.closest("button") || t.closest("input") || t.closest("select") || t.closest("textarea"))) return;
+      // Only the top strip (handle zone) starts a close swipe, so
+      // list scrolling is never hijacked.
+      const rect = els.sidebar.getBoundingClientRect();
+      if (ev.clientY - rect.top > 64) return;
+      cx = ev.clientX; cy = ev.clientY; ctracking = true;
+    }, { passive: true });
+    els.sidebar.addEventListener("pointerup", (ev) => {
+      if (!ctracking) return;
+      ctracking = false;
+      const dy = ev.clientY - cy, dx = Math.abs(ev.clientX - cx);
+      if (dy > 48 && dy > dx * 1.4) setSidebarOverlay(false);
+    }, { passive: true });
+    els.sidebar.addEventListener("pointercancel", () => { ctracking = false; }, { passive: true });
+  }
+})();
+
+// Rotating/resizing across breakpoints must not strand an open
+// overlay/sheet over the wrong layout (phone sheet ↔ tablet drawer
+// ↔ desktop rail all use different CSS for the same aside).
+if (window.matchMedia) {
+  const mqMobile = window.matchMedia("(max-width:839px)");
+  const mqCompact = window.matchMedia("(max-width:599px)");
+  const onBreakpoint = () => {
+    if (state.sidebarOverlayOpen && !isSidebarMobile()) setSidebarOverlay(false);
+  };
+  for (const mq of [mqMobile, mqCompact]) {
+    if (mq.addEventListener) mq.addEventListener("change", onBreakpoint);
+    else if (mq.addListener) mq.addListener(onBreakpoint);
+  }
+}
+
 setupMediaSession();
+applyViewMode(state.viewMode);
+if (els.sortSel) els.sortSel.value = state.sortMode;
+applyVolume(state.volume);
+applySidebarHidden(state.sidebarHidden, { silent: true });
 renderGroups();
 renderList();
 renderFetchHistory();
