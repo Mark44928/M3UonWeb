@@ -158,12 +158,40 @@ check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
 check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
 check("hls pinned current", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("hls.js@1.7.5"));
-check("media session pos state VOD-gated", src.includes("if (!isFinite(d) || !(d > 0)) return;"));
+check("media session pos state VOD-gated", src.includes('if (!isFinite(d) || !(d > 0)) return;'));
 check("storage arrays guarded", src.includes("function asArray") && src.includes("asArray(parseJsonSafe"));
 check("fetch timeout present", src.includes("AbortSignal.timeout(15000)"));
 check("paste debounced", src.includes("setTimeout") && src.includes("pasteTimer"));
 check("keyboard guard covers select", src.includes('t.tagName === "SELECT"'));
 check("wide char safe search fold", src.includes('normalize("NFD")'));
+
+// ---- Stability hardening (generation tokens, bounded recovery, SW self-heal) ----
+const swSrc = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+check("generation token bumped per play", src.includes("state._gen++") && src.includes("_gen: 0"));
+check("stale play rejection ignored", src.includes("if (gen !== state._gen) return;"));
+check("abort rejection not a failure", src.includes('err.name === "AbortError"'));
+check("failCurrent idempotent per generation", src.includes("if (state._failedGen === state._gen) return;") && src.includes("state._failedGen = state._gen;"));
+check("skip timer cleared on new play", src.includes("if (state._skipTimer) { clearTimeout(state._skipTimer); state._skipTimer = null; }"));
+check("skip timer generation-checked", src.includes("if (gen !== state._gen) return;"));
+check("stall recovery ladder exists", src.includes("function recoverFromStall(reason)") && src.includes("state._stallRecoveries >= 3"));
+check("stall nudge uses buffered ranges", src.includes("function bufferedAhead()") && src.includes("els.video.currentTime = (els.video.currentTime || 0) + ahead + 0.1;"));
+check("watchdog calls recovery not instant fail", src.includes('recoverFromStall("Stream stalled (no progress for 12s)")'));
+check("video aborted code ignored", src.includes("if (code === 1) return;"));
+check("hls nonfatal left to self-recovery", src.includes("// hls.js self-recovers non-fatal errors") && src.includes("if (!data || !data.fatal) return;"));
+check("hls bounded buffers", src.includes("backBufferLength: 90") && src.includes("maxMaxBufferLength: 180") && src.includes("maxBufferSize: 32 * 1000 * 1000"));
+check("dash bounded buffers + timeouts", src.includes("bufferToKeep: 20") && src.includes("manifestRequestTimeout: 8000") && src.includes("fragmentRequestTimeout: 20000"));
+check("dash retry attempts bounded", src.includes("retryAttempts: { MPD: 2") && src.includes("recoverAttempts: { mediaErrorDecode: 3 }"));
+check("dash segment failures classified", src.includes("DOWNLOAD_ERROR_ID_SEGMENT_CODE") && src.includes("FRAGMENT_LOADER_LOADING_FAILURE_ERROR_CODE"));
+check("load race token present", src.includes("const token = ++state._loadToken;") && src.includes("if (token !== state._loadToken) return;"));
+check("load abort signal wired", src.includes("state._loadAbort.abort()") && src.includes("AbortSignal.any"));
+check("file size cap on file/drop paths", src.includes("f.size > MAX_PLAYLIST_BYTES"));
+check("stopPlayback cannot throw", src.includes("try { hls.destroy(); } catch (e)") && src.includes("try { els.video.pause(); } catch (e)"));
+check("wakelock pending guard", src.includes("wakeLockPending") && src.includes("wakeLockPending = true") && src.includes("wakeLockPending = false"));
+check("sw reload loop-guarded", src.includes('sessionStorage.getItem("m3u-sw-reload")') && src.includes('sessionStorage.setItem("m3u-sw-reload", location.pathname)'));
+check("sw waiting asked to activate", src.includes('waiting.postMessage({ type: "SKIP_WAITING" })') && swSrc.includes('event.data.type === "SKIP_WAITING"'));
+check("sw periodic update check", src.includes("reg.update().catch"));
+check("sw cache bumped v4", swSrc.includes('"m3uonweb-v4"'));
+check("export url revoked once", src.includes("if (exportUrl === url)"));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

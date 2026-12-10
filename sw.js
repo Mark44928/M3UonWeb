@@ -1,6 +1,6 @@
 // Bump when the shell files below change, so clients pick up the new version
 // instead of serving a stale cache forever.
-const CACHE_NAME = "m3uonweb-v3";
+const CACHE_NAME = "m3uonweb-v4";
 const SHELL = [
   "./",
   "./?source=pwa",
@@ -16,6 +16,13 @@ self.addEventListener("install", (event) => {
     caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL))
   );
   self.skipWaiting();
+});
+
+// The page asks a waiting worker to activate (see js/app.js SW block);
+// this keeps activation prompt-driven instead of stranding users on a
+// stale shell because an old tab never closed.
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -66,6 +73,6 @@ self.addEventListener("fetch", (event) => {
     fetch(request).then((res) => {
       if (cacheable(request) && res.ok) refreshCache(event, request, res);
       return res;
-    }).catch(() => caches.match(request))
+    }).catch(() => caches.match(request, { ignoreSearch: true }))
   );
 });

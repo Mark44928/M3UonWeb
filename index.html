@@ -380,8 +380,13 @@ const state = {
   _netRetryAt: 0,
   _recoverCount: 0,
   _skipChain: 0,
+  _skipTimer: null,
+  _gen: 0,
+  _loadToken: 0,
+  _stallRecoveries: 0,
   _lastProgressAt: 0,
-  _lastTime: 0
+  _lastTime: 0,
+  _posStateAt: 0
 };
 
 const el = (id) => document.getElementById(id);
@@ -574,14 +579,21 @@ function attemptPlay() {
   if (state.interacted) els.video.muted = false;
   const p = els.video.play();
   if (!p || typeof p.catch !== "function") return;
+  const gen = state._gen;
   p.catch((err) => {
+    // A stale play() rejection from a previous channel must not flip
+    // the status (or mute) for the channel now playing.
+    if (gen !== state._gen) return;
     if (err && err.name === "NotAllowedError") {
       els.video.muted = true;
       const retry = els.video.play();
-      if (retry && retry.catch) retry.catch(() => setStatus("Tap the video to start playback"));
+      if (retry && retry.catch) retry.catch(() => { if (gen === state._gen) setStatus("Tap the video to start playback"); });
       setStatus("Tap anywhere to unmute");
     } else if (err && err.name === "NotSupportedError") {
       setStatus("Format not supported by this browser (codec/container) — try another channel");
+    } else if (err && err.name === "AbortError") {
+      // pause()/src change aborted play(): normal during a channel
+      // switch, not an error worth a status line.
     } else {
       setStatus("Could not start playback (format/CORS?)");
     }
@@ -624,7 +636,24 @@ function playDash(entry, url) {
     dashPlayer.updateSettings({
       streaming: {
         retryPartialSegments: true,
-        buffer: { fastSwitchEnabled: true }
+        // Bounded buffers (defaults keep 60s+ back-buffer): on a
+        // low-RAM phone that is where MSE QuotaExceeded stalls come
+        // from. Smaller back-buffer + modest forward target.
+        buffer: {
+          fastSwitchEnabled: true,
+          bufferToKeep: 20,
+          bufferTimeDefault: 18,
+          bufferTimeAtTopQuality: 30,
+          initialBufferLevel: 2
+        },
+        // Short manifest budget so a dead/blocked MPD fails fast into
+        // proxy retry instead of hanging ~10s+ per attempt.
+        manifestRequestTimeout: 8000,
+        fragmentRequestTimeout: 20000,
+        retryIntervals: { MPD: 1000, IndexSegment: 1000, BaseSegment: 1000, SegmentBase: 1000, VirtualSegment: 1000 },
+        retryAttempts: { MPD: 2, IndexSegment: 2, BaseSegment: 2, SegmentBase: 2, VirtualSegment: 2 },
+        errors: { recoverAttempts: { mediaErrorDecode: 3 } },
+        utcSynchronization: { enableBackgroundSyncAfterSegmentDownloadError: true }
       },
       debug: { logLevel: dashjs.Debug ? dashjs.Debug.LOG_LEVEL_WARNING : undefined }
     });
@@ -649,26 +678,45 @@ function playDash(entry, url) {
     }
   }
   dashPlayer.initialize(els.video, url, true);
+  const myGen = state._gen;
   dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, () => {
-    if (myDash !== dashPlayer) return;
+    if (myDash !== dashPlayer || myGen !== state._gen) return;
     attemptPlay();
   });
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
-    if (myDash !== dashPlayer) return;
+    if (myDash !== dashPlayer || myGen !== state._gen) return;
     const code = e && e.error ? e.error.code : "";
     const msg = e && e.error ? (e.error.message || "") : "";
     const errors = (typeof dashjs !== "undefined" && dashjs.MediaPlayer && dashjs.MediaPlayer.errors) || {};
-    const isLoadFailure = code === errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE ||
+    const isManifestFailure = code === errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE ||
                code === errors.MANIFEST_LOADER_PARSING_FAILURE_ERROR_CODE ||
                code === errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE ||
-               /manifest|download|network/i.test(String(msg));
-    if (isLoadFailure && retryWithProxy(entry)) return;
-    if (code === errors.MEDIASOURCE_TYPE_UNSUPPORTED_CODE ||
+               /manifest/i.test(String(msg));
+    const isSegmentFailure = code === errors.DOWNLOAD_ERROR_ID_SEGMENT_CODE ||
+               code === errors.FRAGMENT_LOADER_LOADING_FAILURE_ERROR_CODE ||
+               /download|segment|network|404|403|timeout/i.test(String(msg));
+    const isCodecFailure = code === errors.MEDIASOURCE_TYPE_UNSUPPORTED_CODE ||
         code === errors.CAPABILITY_MEDIASOURCE_ERROR_CODE ||
-        /capabilit|codec|notsupported/i.test(String(msg))) {
+        /capabilit|codec|notsupported/i.test(String(msg));
+    const isDrmFailure = code === errors.PROTECTION_KEY_ERROR_CODE_CODE ||
+        code === errors.PROTECTION_LICENSE_REQUEST_ERROR_CODE ||
+        /drm|widevine|fairplay|license|key.system/i.test(String(msg));
+    if (isDrmFailure) {
+      failCurrent("DRM-protected stream — this browser player cannot play it");
+      return;
+    }
+    if (isCodecFailure) {
       failCurrent("This DASH stream uses a codec this browser can't decode");
-    } else if (isLoadFailure) {
+      return;
+    }
+    // Manifest or segment load failures: walk the proxy chain first.
+    // dash.js keeps its own retryAttempts, so by the time ERROR fires
+    // the direct path is exhausted; proxying is the only lever left.
+    if ((isManifestFailure || isSegmentFailure) && retryWithProxy(entry)) return;
+    if (isManifestFailure) {
       failCurrent("DASH manifest failed to load (" + (msg || code) + ")");
+    } else if (isSegmentFailure) {
+      failCurrent("DASH segment failed to load (" + (msg || code) + ")");
     } else {
       failCurrent("DASH playback error" + (msg ? ": " + msg : ""));
     }
@@ -702,7 +750,12 @@ function retryWithProxy(entry) {
 
 function play(entry, idx, urlOverride) {
   state.current = idx;
-  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; }
+  // Generation token: every play() invalidates callbacks (play()
+  // rejections, hls/dash error handlers, failCurrent timers) captured
+  // by the previous channel, so a dying stream can't fail the new one.
+  state._gen++;
+  if (state._skipTimer) { clearTimeout(state._skipTimer); state._skipTimer = null; }
+  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; state._stallRecoveries = 0; }
   const url = urlOverride || entry.url;
   stopPlayback();
   els.video.removeAttribute("src");
@@ -747,8 +800,16 @@ function play(entry, idx, urlOverride) {
     const hlsConfig = {
       enableWorker: true,
       capLevelToPlayerSize: true,
+      capLevelOnFPSDrop: true,
       ignoreDevicePixelRatio: true,
       maxBufferLength: 30,
+      // Bounded MSE buffers: default backBufferLength is Infinity,
+      // which on low-RAM Android ends in QuotaExceeded/buffer-full
+      // stalls. 90s demo default is the known-safe value; cap bytes
+      // too so a high-bitrate ladder can't balloon memory.
+      backBufferLength: 90,
+      maxMaxBufferLength: 180,
+      maxBufferSize: 32 * 1000 * 1000,
       startLevel: 0,
       // Explicit load policies (hls.js 1.6+): short manifest/playlist
       // budgets so a dead stream fails fast into proxy retry instead
@@ -762,8 +823,9 @@ function play(entry, idx, urlOverride) {
     const myHls = hls;
     hls.loadSource(url);
     hls.attachMedia(els.video);
+    const myGen = state._gen;
     hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-      if (myHls !== hls) return;
+      if (myHls !== hls || myGen !== state._gen) return;
       const levels = (data && data.levels) || [];
       if (levels.length) {
         // Start on the lowest rendition this device's MSE accepts;
@@ -777,23 +839,28 @@ function play(entry, idx, urlOverride) {
       attemptPlay();
     });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
-      if (myHls !== hls) return;
+      if (myHls !== hls || myGen !== state._gen) return;
+      // hls.js self-recovers non-fatal errors (frag retries per the
+      // LoadPolicies, buffer-full by shrinking, gap-controller
+      // nudges). Acting on non-fatal events fights that machinery
+      // and causes the double-recovery loops seen in the wild.
       if (!data || !data.fatal) return;
       const type = data.type || "";
       const details = data.details || "";
-      if (details === "MANIFEST_INCOMPATIBLE_CODECS" || details === "MANIFEST_NO_CODECS") {
+      if (details === "MANIFEST_INCOMPATIBLE_CODECS" || details === "MANIFEST_NO_CODECS" || details.includes("MANIFEST_INCOMPATIBLE")) {
         failCurrent("No rendition this browser can decode");
         return;
       }
-      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_LOAD|EME|LICENSE/i.test(details)) {
+      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_LOAD|EME|LICENSE|KEY_SYSTEM/i.test(details)) {
         failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
       const now = Date.now();
       if (type === Hls.ErrorTypes.MEDIA_ERROR) {
+        // Fatal buffer stalls (gap-controller exhausted its nudges)
+        // and decode errors share the bounded recovery budget:
+        // recover -> swapAudioCodec -> level step-down -> fail.
         const levels = myHls.levels || [];
-        // Codec rejected by this device: recover (bounded attempts),
-        // swap audio codec once, else step down a rendition.
         const canRecover = now - state._recoverAt > 5000 && state._recoverCount < 3;
         if (canRecover) {
           state._recoverAt = now;
@@ -818,10 +885,6 @@ function play(entry, idx, urlOverride) {
         return;
       }
       if (type === Hls.ErrorTypes.NETWORK_ERROR) {
-        if (details.includes("MANIFEST_INCOMPATIBLE")) {
-          failCurrent("No rendition this browser can decode");
-          return;
-        }
         // hls.js already exhausts its load retries before going fatal;
         // restart loading once, then try the proxy, then give up.
         // Separate timestamp from media recovery so the paths do not
@@ -840,7 +903,7 @@ function play(entry, idx, urlOverride) {
         failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
-      setStatus("Stream error: " + (details || "fatal"));
+      failCurrent("Stream error: " + (details || "fatal"));
     });
   } else if (isHls && !canNative) {
     setStatus("HLS library failed to load — check connection and reload");
@@ -856,23 +919,26 @@ function play(entry, idx, urlOverride) {
 }
 
 let wakeLock = null;
+let wakeLockPending = false;
 let watchdogTimer = null;
 
 async function acquireWakeLock() {
-  if (!("wakeLock" in navigator) || wakeLock) return;
+  if (!("wakeLock" in navigator) || wakeLock || wakeLockPending) return;
   if (document.visibilityState !== "visible") return;
+  wakeLockPending = true;
   try {
     const lock = await navigator.wakeLock.request("screen");
     wakeLock = lock;
     lock.addEventListener("release", () => {
       if (wakeLock === lock) wakeLock = null;
       // The OS can release the lock while the tab stays visible
-      // (battery saver, timeout): re-acquire after a beat.
+      // (battery saver, timeout): re-acquire after a beat, unless
+      // playback stopped meanwhile (paused/ended check below).
       if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended && !wakeLock) {
         setTimeout(acquireWakeLock, 1000);
       }
     });
-  } catch (e) { wakeLock = null; }
+  } catch (e) { wakeLock = null; } finally { wakeLockPending = false; }
 }
 
 async function releaseWakeLock() {
@@ -882,20 +948,56 @@ async function releaseWakeLock() {
   try { await lock.release(); } catch (e) {}
 }
 
+function bufferedAhead() {
+  // Seconds buffered from the playhead (0 if none / API unavailable).
+  try {
+    const b = els.video.buffered;
+    const t = els.video.currentTime || 0;
+    for (let i = 0; i < b.length; i++) {
+      if (t >= b.start(i) && t <= b.end(i)) return b.end(i) - t;
+    }
+  } catch (e) { /* buffered ranges can throw mid-teardown */ }
+  return 0;
+}
+
+function recoverFromStall(reason) {
+  // Recovery ladder (bounded): 1) nudge over a buffer hole when data
+  // is buffered just ahead, 2) restart the loader (hls) / resume
+  // play (native/DASH), 3) fail into the proxy/auto-skip chain.
+  if (state._stallRecoveries >= 3) {
+    failCurrent(reason);
+    return;
+  }
+  state._stallRecoveries++;
+  const ahead = bufferedAhead();
+  setStatus("Stream stalled — recovering…");
+  if (ahead > 0.1) {
+    try { els.video.currentTime = (els.video.currentTime || 0) + ahead + 0.1; } catch (e) { /* seek can throw while MSE resets */ }
+  }
+  if (hls) {
+    try { hls.startLoad(); } catch (e) { /* destroyed mid-recovery */ }
+  } else if (els.video.paused && !els.video.ended) {
+    attemptPlay();
+  }
+  state._lastProgressAt = Date.now();
+}
+
 function startWatchdog() {
   stopWatchdog();
   state._lastTime = els.video.currentTime || 0;
   state._lastProgressAt = Date.now();
+  state._stallRecoveries = 0;
   watchdogTimer = setInterval(() => {
-    if (els.video.paused || els.video.ended) { state._lastTime = els.video.currentTime || 0; state._lastProgressAt = Date.now(); return; }
+    if (els.video.paused || els.video.ended || els.video.seeking) { state._lastTime = els.video.currentTime || 0; state._lastProgressAt = Date.now(); return; }
     const t = els.video.currentTime || 0;
     if (Math.abs(t - state._lastTime) > 0.25) {
       state._lastTime = t;
       state._lastProgressAt = Date.now();
+      state._stallRecoveries = 0;
       state._skipChain = 0;
       if (els.status.textContent.startsWith("Skipping dead stream")) setStatus("");
     } else if (Date.now() - state._lastProgressAt > 12000) {
-      failCurrent("Stream stalled (no progress for 12s)");
+      recoverFromStall("Stream stalled (no progress for 12s)");
     }
   }, 3000);
 }
@@ -905,6 +1007,11 @@ function stopWatchdog() {
 }
 
 function failCurrent(reason) {
+  // Idempotent per generation: repeated fatal signals for one dead
+  // stream (hls ERROR + video error + watchdog) must not schedule
+  // multiple skip timers or burn the skip budget multiple times.
+  if (state._failedGen === state._gen) return;
+  state._failedGen = state._gen;
   setStatus(reason);
   stopPlayback();
   releaseWakeLock();
@@ -912,7 +1019,13 @@ function failCurrent(reason) {
     state._skipChain++;
     if (state._skipChain <= state.entries.length) {
       setStatus(reason + " — skipping to next channel…");
-      setTimeout(() => step(1), 600);
+      const gen = state._gen;
+      if (state._skipTimer) clearTimeout(state._skipTimer);
+      state._skipTimer = setTimeout(() => {
+        state._skipTimer = null;
+        if (gen !== state._gen) return;
+        step(1);
+      }, 600);
       return;
     }
   }
@@ -920,11 +1033,11 @@ function failCurrent(reason) {
 }
 
 function stopPlayback() {
-  if (hls) { hls.destroy(); hls = null; }
+  if (hls) { try { hls.destroy(); } catch (e) { /* already torn down */ } hls = null; }
   if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
   stopWatchdog();
   releaseWakeLock();
-  els.video.pause();
+  try { els.video.pause(); } catch (e) { /* pause during teardown */ }
 }
 
 function pushRecent(entry) {
@@ -1000,6 +1113,9 @@ function setupMediaSession() {
   els.video.addEventListener("playing", () => {
     navigator.mediaSession.playbackState = "playing";
     state._recoverCount = 0;
+    state._stallRecoveries = 0;
+    // Real progress also satisfies the fail-idempotency guard
+    // conceptually; a fresh playing event re-arms the watchdog.
     startWatchdog();
     acquireWakeLock();
     updateMediaPositionState();
@@ -1034,6 +1150,11 @@ function step(dir) {
 // ---------- loading ----------
 
 function loadEntries(entries, label) {
+  // New playlist supersedes any in-flight URL fetch and any pending
+  // auto-skip from the old list.
+  state._loadToken++;
+  if (state._loadAbort) { try { state._loadAbort.abort(); } catch (e) {} state._loadAbort = null; }
+  if (state._skipTimer) { clearTimeout(state._skipTimer); state._skipTimer = null; }
   state.entries = entries;
   state._skipChain = 0;
   state.current = -1;
@@ -1058,11 +1179,18 @@ function loadFromText(text, label, base) {
 
 const MAX_PLAYLIST_BYTES = 20 * 1024 * 1024;
 
-async function fetchPlaylistWithCap(target) {
+async function fetchPlaylistWithCap(target, outerSignal) {
   // Per-attempt timeout + body cap: a hung proxy or a hostile URL
   // returning gigabytes must not strand the load loop or OOM the tab.
-  let signal = undefined;
-  try { signal = AbortSignal.timeout(15000); } catch (e) { signal = undefined; }
+  // The outer signal aborts when a newer load supersedes this one.
+  let timeoutSignal = undefined;
+  try { timeoutSignal = AbortSignal.timeout(15000); } catch (e) { timeoutSignal = undefined; }
+  let signal = outerSignal;
+  if (outerSignal && timeoutSignal && typeof AbortSignal.any === "function") {
+    try { signal = AbortSignal.any([outerSignal, timeoutSignal]); } catch (e) { signal = outerSignal; }
+  } else if (timeoutSignal) {
+    signal = timeoutSignal;
+  }
   const res = await fetch(target, signal ? { signal } : undefined);
   if (!res.ok) throw new Error("HTTP " + res.status);
   const len = Number(res.headers.get("content-length") || 0);
@@ -1087,21 +1215,32 @@ async function fetchPlaylistWithCap(target) {
 }
 
 async function loadFromUrl(url) {
+  // Load token: a slow fetch must not clobber a playlist the user
+  // already loaded by hand while it was in flight.
+  const token = ++state._loadToken;
+  state._loadAbort && state._loadAbort.abort && state._loadAbort.abort();
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  state._loadAbort = controller;
   setStatus("Fetching…");
   // fetch() is blockable mixed content: http:// from an https page always
   // fails. Try direct, then proxied, before giving up.
   const attempts = state.useProxy ? [url, ...proxyChain(url)] : [url];
   let lastErr = null;
   for (const target of attempts) {
+    if (token !== state._loadToken) return;
+    if (controller && controller.signal.aborted) return;
     try {
-      const text = await fetchPlaylistWithCap(target);
+      const text = await fetchPlaylistWithCap(target, controller ? controller.signal : undefined);
+      if (token !== state._loadToken) return;
       pushFetchHistory(url);
       loadFromText(text, "Playlist", url);
       return;
     } catch (err) {
+      if (token !== state._loadToken) return;
       lastErr = err;
     }
   }
+  if (token !== state._loadToken) return;
   setStatus("Fetch failed: " + (lastErr ? lastErr.message : "unknown") + " (CORS/mixed-content may block remote playlists — download and open as file instead)");
 }
 
@@ -1178,7 +1317,12 @@ el("open-file").addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", async () => {
   const f = els.fileInput.files[0];
   if (!f) return;
-  loadFromText(await f.text(), f.name);
+  try {
+    if (f.size > MAX_PLAYLIST_BYTES) { setStatus("File too large — pick a playlist under 20 MB"); els.fileInput.value = ""; return; }
+    loadFromText(await f.text(), f.name);
+  } catch (e) {
+    setStatus("Could not read that file");
+  }
   els.fileInput.value = "";
 });
 
@@ -1216,7 +1360,13 @@ document.addEventListener("dragover", (ev) => ev.preventDefault());
 document.addEventListener("drop", async (ev) => {
   ev.preventDefault();
   const f = ev.dataTransfer.files && ev.dataTransfer.files[0];
-  if (f) loadFromText(await f.text(), f.name);
+  if (!f) return;
+  try {
+    if (f.size > MAX_PLAYLIST_BYTES) { setStatus("File too large — pick a playlist under 20 MB"); return; }
+    loadFromText(await f.text(), f.name);
+  } catch (e) {
+    setStatus("Could not read that file");
+  }
 });
 
 document.addEventListener("keydown", (ev) => {
@@ -1233,7 +1383,11 @@ document.addEventListener("keydown", (ev) => {
 
 els.video.addEventListener("error", () => {
   if (state.current < 0) return;
+  // Aborted (code 1) during pause/teardown/channel switch is normal
+  // noise, not a stream failure. Failing here would skip healthy
+  // channels whenever the user zaps quickly.
   const code = els.video.error ? els.video.error.code : 0;
+  if (code === 1) return;
   if (code === 3 && hls) {
     // MEDIA_ERR_DECODE: give hls.js a bounded MediaSource reset before
     // skipping (shared budget with the Hls ERROR handler).
@@ -1254,7 +1408,6 @@ els.video.addEventListener("error", () => {
   const hint = code === 2 ? "network error (offline/dead stream, or CORS blocked)"
     : code === 4 ? "source not supported (codec/container, or CORS blocked)"
     : code === 3 ? "decode error (corrupt stream)"
-    : code === 1 ? "playback aborted"
     : "unknown error";
   failCurrent("Playback error: " + hint);
 });
@@ -1331,14 +1484,19 @@ els.video.addEventListener("loadedmetadata", syncPipButton);
 els.video.addEventListener("canplay", syncPipButton);
 syncPipButton();
 
+let exportUrl = null;
 if (els.exportBtn) els.exportBtn.addEventListener("click", () => {
   if (!state.entries.length) { setStatus("No playlist loaded to export"); return; }
   const blob = new Blob([exportM3U(state.entries)], { type: "audio/x-mpegurl" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  exportUrl = url;
+  a.href = url;
   a.download = "playlist.m3u";
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  // Revoke after the click has had time to start the download; a
+  // second export revokes the previous URL immediately.
+  setTimeout(() => { if (exportUrl === url) { URL.revokeObjectURL(url); exportUrl = null; } }, 2000);
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -1370,6 +1528,44 @@ renderNow();
 // On file:// the origin is opaque and registration throws — guard it.
 if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
+  // Self-heal a stuck waiting worker: a new version that installed
+  // but can't activate (old tab still open) is asked to activate so
+  // the next navigation gets the fresh shell instead of stale cache.
+  // One controllerchange reload max, never a loop.
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (swReloaded) return;
+    swReloaded = true;
+    // Only reload into the new shell when it is not the first install
+    // (controller was null before). sessionStorage guards refresh loops.
+    let seen = "";
+    try { seen = sessionStorage.getItem("m3u-sw-reload") || ""; } catch (e) { seen = ""; }
+    if (seen === location.pathname) return;
+    try { sessionStorage.setItem("m3u-sw-reload", location.pathname); } catch (e) {}
+    location.reload();
+  });
+  navigator.serviceWorker.ready.then((reg) => {
+    const askWaiting = () => {
+      const waiting = reg.waiting;
+      if (waiting) {
+        try { waiting.postMessage({ type: "SKIP_WAITING" }); } catch (e) { /* older SW */ }
+      }
+    };
+    if (reg.waiting) askWaiting();
+    reg.addEventListener && reg.addEventListener("updatefound", () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener("statechange", () => { if (nw.state === "installed") askWaiting(); });
+    });
+    // Periodic freshness check (mobile tabs can sit for days).
+    let lastCheck = Date.now();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && Date.now() - lastCheck > 30 * 60 * 1000) {
+        lastCheck = Date.now();
+        reg.update().catch(() => {});
+      }
+    });
+  }).catch(() => {});
 }
 </script>
 </body>
