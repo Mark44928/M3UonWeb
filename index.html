@@ -14,18 +14,18 @@
 <link rel="canonical" href="https://mark44928.github.io/M3UonWeb/">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/styles.css">
 <style>
 :root{--bg:#0f1115;--panel:#171a21;--panel2:#1e232e;--fg:#e8ecf3;--muted:#8b93a5;--accent:#b45309;--accent2:#f59e0b;--line:#262c38;--danger:#f87171}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-body{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:-webkit-fill-available;overflow:hidden;overflow-x:hidden;padding-top:max(0px,env(safe-area-inset-top));padding-bottom:max(0px,env(safe-area-inset-bottom))}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:-webkit-fill-available;overflow:hidden;overflow-x:hidden;padding-top:max(0px,env(safe-area-inset-top));padding-bottom:max(0px,env(safe-area-inset-bottom));padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(safe-area-inset-right))}
 header{padding:.7rem 1rem;background:var(--panel);border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 header h1{font-size:1.1rem;margin:0 .4rem 0 0}
 header h1 span{color:var(--accent2)}
 .toolbar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-left:auto}
 button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.45rem .8rem;cursor:pointer;font-size:.9rem}
 button:hover{border-color:var(--accent2)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent2);outline-offset:-1px}
 button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 input[type=text],input[type=url],textarea{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;font-size:.9rem}
 input:focus,textarea:focus{outline:2px solid var(--accent2);outline-offset:-1px}
@@ -71,7 +71,7 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
    stacked single-column layout, minmax(0,1fr) grid tracks so flexible
    children can shrink instead of overflowing. */
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}aside{max-height:44vh;max-height:44dvh}#url-input{width:100%;max-width:none}.toolbar{margin-left:0}}
-@media(max-width:420px){.panels{grid-template-columns:1fr}header h1{font-size:1rem}.controls{gap:.4rem;padding:.5rem .7rem}#now-meta{display:none}button{padding:.5rem .65rem}}
+@media(max-width:420px){header h1{font-size:1rem}.controls{gap:.4rem;padding:.5rem .7rem}#now-meta{display:none}button{padding:.5rem .65rem}}
 @media(min-width:421px) and (max-width:768px){main{grid-template-columns:minmax(0,300px) minmax(0,1fr)}}
 @media(pointer:coarse){button{min-height:44px}select{min-height:44px}input[type=text],input[type=url]{min-height:44px}.chan{min-height:44px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -116,11 +116,11 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
     <div id="count"></div>
     <div id="recent"></div>
     <div id="fetch-history"></div>
-    <div id="list" role="list"></div>
+    <div id="list"></div>
   </aside>
   <section aria-label="Player">
     <div id="stage">
-      <video id="player" controls playsinline poster=""></video>
+      <video id="player" controls playsinline></video>
       <div id="empty-state">
         <h2>Play an M3U playlist</h2>
         <p>Open a <code>.m3u</code> / <code>.m3u8</code> file, drag &amp; drop it anywhere, paste its text, or fetch a URL.<br>
@@ -142,34 +142,66 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
     <div id="status" role="status" aria-live="polite"></div>
   </section>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
-<script src="https://cdn.dashjs.org/latest/modern/umd/dash.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dashjs@5.3.0/dist/modern/umd/dash.all.min.js"></script>
 <script>
 "use strict";
 
 // ---------- M3U / M3U8 parsing ----------
 
-function parseM3U(text) {
+function resolveUrl(raw, base) {
+  const url = String(raw || "").trim();
+  if (!base) return url;
+  try { return new URL(url, base).href; } catch (e) { return url; }
+}
+
+function parseM3U(text, base) {
   if (typeof text !== "string") return [];
   const entries = [];
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF+/, "").split(/\r\n|\r|\n/);
   let meta = null;
+  let pendingGroup = "";
+  let pendingVlc = null;
+  let pendingKodi = null;
   for (const raw of lines) {
-    const line = raw.trim();
+    const line = raw.replace(/^\uFEFF+/, "").trim();
     if (!line) continue;
-    if (line.startsWith("#EXTINF:")) {
+    if (/^#EXTINF:/i.test(line)) {
       meta = parseExtinf(line);
-    } else if (line.startsWith("#")) {
-      // comments and other tags ignored
+      pendingVlc = null;
+      pendingKodi = null;
+    } else if (/^#EXTGRP:/i.test(line)) {
+      pendingGroup = line.slice(line.indexOf(":") + 1).trim();
+    } else if (/^#EXTVLCOPT:/i.test(line)) {
+      if (!pendingVlc) pendingVlc = {};
+      const body = line.slice(line.indexOf(":") + 1);
+      const eq = body.indexOf("=");
+      if (eq > 0) pendingVlc[body.slice(0, eq).trim().toLowerCase()] = body.slice(eq + 1).trim();
+    } else if (/^#KODIPROP:/i.test(line)) {
+      if (!pendingKodi) pendingKodi = {};
+      const body = line.slice(line.indexOf(":") + 1);
+      const eq = body.indexOf("=");
+      if (eq > 0) pendingKodi[body.slice(0, eq).trim().toLowerCase()] = body.slice(eq + 1).trim();
+    } else if (line.startsWith("#") || line.startsWith(";")) {
+      // comments and other tags ignored (KODI/EXTVLCOPT between EXTINF and
+      // the URL line must not clear meta, so only #-lines fall here and
+      // meta/pending* survive except on the next EXTINF or URL)
     } else {
+      const url = resolveUrl(line, base);
+      if (!/^https?:\/\//i.test(url)) continue;
       entries.push({
-        name: meta && meta.name ? meta.name : guessName(line),
-        url: line,
-        group: meta ? meta.group : "",
+        name: meta && meta.name ? meta.name : guessName(url),
+        url,
+        group: (meta ? meta.group : "") || pendingGroup || "",
         logo: meta ? meta.logo : "",
-        tvgId: meta ? meta.tvgId : ""
+        tvgId: meta ? meta.tvgId : "",
+        duration: meta ? (meta.duration || "-1") : "-1",
+        vlc: pendingVlc || null,
+        kodi: pendingKodi || null
       });
       meta = null;
+      pendingVlc = null;
+      pendingKodi = null;
     }
   }
   return entries;
@@ -178,23 +210,34 @@ function parseM3U(text) {
 function parseExtinf(line) {
   // #EXTINF:-1 tvg-id="..." tvg-logo="..." group-title="...",Channel Name
   // The name separator is the first comma outside quotes; names may contain commas.
-  const rest = line.slice(8);
-  let comma = -1, inQ = false;
+  const rest = line.slice(line.indexOf(":") + 1);
+  let comma = -1, inQ = "", escaped = false;
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === '"') inQ = !inQ;
-    else if (rest[i] === "," && !inQ) { comma = i; break; }
+    const c = rest[i];
+    if (escaped) { escaped = false; continue; }
+    if (c === "\\" && inQ) { escaped = true; continue; }
+    if (c === '"' || c === "'") {
+      if (!inQ) inQ = c;
+      else if (inQ === c) inQ = "";
+    } else if (c === "," && !inQ) { comma = i; break; }
   }
   const head = comma >= 0 ? rest.slice(0, comma) : rest;
   const name = comma >= 0 ? rest.slice(comma + 1).trim() : "";
   const attrs = {};
-  const attrRe = /([A-Za-z0-9_-]+)="([^"]*)"/g;
+  const attrRe = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([^\s,]+))/g;
   let m;
-  while ((m = attrRe.exec(head)) !== null) attrs[m[1].toLowerCase()] = m[2];
+  while ((m = attrRe.exec(head)) !== null) {
+    const v = m[2] !== undefined ? m[2].replace(/\\"/g, '"') : (m[3] !== undefined ? m[3] : (m[4] || ""));
+    attrs[m[1].toLowerCase()] = v;
+  }
+  const durTok = head.trim().split(/\s+/)[0] || "";
+  const duration = /^-?\d+$/.test(durTok) ? durTok : "-1";
   return {
     name: name || attrs["tvg-name"] || "",
     group: attrs["group-title"] || "",
     logo: attrs["tvg-logo"] || "",
-    tvgId: attrs["tvg-id"] || ""
+    tvgId: attrs["tvg-id"] || "",
+    duration
   };
 }
 
@@ -204,14 +247,21 @@ function guessName(url) {
     const parts = u.pathname.split("/").filter(Boolean);
     if (!parts.length) return u.hostname;
     const last = parts[parts.length - 1];
-    return decodeURIComponent(last.replace(/\.[a-z0-9]+$/i, "") || u.hostname);
+    let decoded = last;
+    try { decoded = decodeURIComponent(last); } catch (e) { /* bad %-escape: keep raw */ }
+    return decoded.replace(/\.[a-z0-9]+$/i, "") || u.hostname;
   } catch (e) {
     return url;
   }
 }
 
-function isDashUrl(url) {
-  return /\.mpd(\?|$)/i.test(url);
+function isDashUrl(url, entry) {
+  if (entry && entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || "")) return true;
+  return /\.mpd([?#]|$)/i.test(url);
+}
+
+function isHlsUrl(url) {
+  return /\.m3u8([?#]|$)/i.test(url);
 }
 
 function isMixedContent(url) {
@@ -224,44 +274,53 @@ function isMixedContent(url) {
 // blockable and never upgraded. So: try the URL as-is first (domain
 // http:// streams often just work via auto-upgrade), and only fall
 // back to a CORS/mixed-content proxy when direct playback fails.
-// Keyless public proxies, method-aware chain (cors.dev anonymous is
-// GET/HEAD-only and 403s some tokenized URLs; allorigins.dev/raw
-// passes method+body through and serves tokenized DASH manifests).
+// Keyless public proxies, GET-only chain (cors.dev anonymous is
+// GET/HEAD-only, 6 MiB cap; allorigins.dev/raw serves tokenized
+// DASH manifests cors.dev 403s; api.codetabs.com was shut down in
+// 2026 and dropped). Fragments are never sent to an origin, so they
+// are stripped before proxying (the proxy would eat them otherwise).
 const PROXIES_GET = [
   (u) => "https://proxy.cors.dev/" + u,
-  (u) => "https://allorigins.dev/raw/" + u,
-  (u) => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
-];
-const PROXIES_POST = [
-  (u) => "https://allorigins.dev/raw/" + u,
-  (u) => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
+  (u) => "https://allorigins.dev/raw/" + u
 ];
 
-function proxyChain(url, method) {
-  const list = method === "POST" ? PROXIES_POST : PROXIES_GET;
-  return list.map((f) => f(url));
+function stripFragment(u) {
+  const i = String(u).indexOf("#");
+  return i >= 0 ? String(u).slice(0, i) : String(u);
 }
 
-function proxify(url) {
-  return PROXIES_GET[0](url);
+function proxyChain(url) {
+  const clean = stripFragment(url);
+  return PROXIES_GET.map((f) => f(clean));
 }
 
 function isIpLiteralUrl(url) {
   try {
     const h = new URL(url).hostname;
-    return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith("[");
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith("[") || /^\d+$/.test(h) || /^0x[0-9a-f]+$/i.test(h);
   } catch (e) { return false; }
+}
+
+function sanitizeM3UValue(v) {
+  return String(v == null ? "" : v).replace(/["\r\n]/g, "");
 }
 
 function exportM3U(entries) {
   const lines = ["#EXTM3U"];
   for (const e of entries) {
     const attrs = [];
-    if (e.tvgId) attrs.push(`tvg-id="${e.tvgId}"`);
-    if (e.logo) attrs.push(`tvg-logo="${e.logo}"`);
-    if (e.group) attrs.push(`group-title="${e.group}"`);
-    lines.push(`#EXTINF:-1${attrs.length ? " " + attrs.join(" ") : ""},${e.name}`);
-    lines.push(e.url);
+    if (e.tvgId) attrs.push(`tvg-id="${sanitizeM3UValue(e.tvgId)}"`);
+    if (e.logo) attrs.push(`tvg-logo="${sanitizeM3UValue(e.logo)}"`);
+    if (e.group) attrs.push(`group-title="${sanitizeM3UValue(e.group)}"`);
+    const dur = /^-?\d+$/.test(String(e.duration || "-1")) ? String(e.duration) : "-1";
+    const name = String(e.name || "").replace(/[\r\n]+/g, " ");
+    const url = String(e.url || "").replace(/[\r\n]+/g, "");
+    lines.push(`#EXTINF:${dur}${attrs.length ? " " + attrs.join(" ") : ""},${name}`);
+    if (e.vlc && (e.vlc["http-user-agent"] || e.vlc["http-referrer"])) {
+      if (e.vlc["http-user-agent"]) lines.push(`#EXTVLCOPT:http-user-agent=${sanitizeM3UValue(e.vlc["http-user-agent"])}`);
+      if (e.vlc["http-referrer"]) lines.push(`#EXTVLCOPT:http-referrer=${sanitizeM3UValue(e.vlc["http-referrer"])}`);
+    }
+    lines.push(url);
   }
   return lines.join("\n") + "\n";
 }
@@ -286,18 +345,29 @@ function storageSet(key, value) {
   try { localStorage.setItem(key, value); } catch (e) { /* private mode / file:// */ }
 }
 
+function safeLogoSrc(logo) {
+  // Logos render as <img src>: inert for javascript:, but keep the
+  // network fetches sane (http/https or small data:image only).
+  const s = String(logo || "").trim();
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^data:image\//i.test(s) && s.length < 200000) return s;
+  return "";
+}
+
 // ---------- state ----------
 
 function parseJsonSafe(text, fallback) {
   try { return JSON.parse(text); } catch (e) { return fallback; }
 }
 
+function asArray(v) { return Array.isArray(v) ? v : []; }
+
 const state = {
   entries: [],
   current: -1,
-  favorites: new Set(parseJsonSafe(storageGet("m3u-favs", "[]"), [])),
-  recent: parseJsonSafe(storageGet("m3u-recent", "[]"), []),
-  fetchHistory: parseJsonSafe(storageGet("m3u-fetch-history", "[]"), []),
+  favorites: new Set(asArray(parseJsonSafe(storageGet("m3u-favs", "[]"), []))),
+  recent: asArray(parseJsonSafe(storageGet("m3u-recent", "[]"), [])),
+  fetchHistory: asArray(parseJsonSafe(storageGet("m3u-fetch-history", "[]"), [])).filter((h) => h && typeof h.url === "string"),
   filterText: "",
   filterGroup: "",
   shuffle: false,
@@ -307,6 +377,8 @@ const state = {
   _triedProxy: false,
   _favOnly: false,
   _recoverAt: 0,
+  _netRetryAt: 0,
+  _recoverCount: 0,
   _skipChain: 0,
   _lastProgressAt: 0,
   _lastTime: 0
@@ -408,13 +480,17 @@ function setStatus(msg) {
 
 // ---------- rendering ----------
 
+function foldText(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function visibleEntries() {
-  const q = state.filterText.toLowerCase();
+  const q = foldText(state.filterText);
   return state.entries.filter((e) => {
     if (state._favOnly && !state.favorites.has(keyOf(e))) return false;
     if (state.filterGroup && (e.group || "Ungrouped") !== state.filterGroup) return false;
     if (!q) return true;
-    return e.name.toLowerCase().includes(q) || e.group.toLowerCase().includes(q) || e.url.toLowerCase().includes(q);
+    return foldText(e.name).includes(q) || foldText(e.group).includes(q) || foldText(e.url).includes(q);
   });
 }
 
@@ -432,14 +508,16 @@ function renderList() {
     return;
   }
   els.emptyState.style.display = "none";
+  const indexOf = new Map(state.entries.map((e, i) => [e, i]));
   let html = "";
   for (const [group, items] of groups) {
     html += `<div class="group-head">${escapeHtml(group)} <span class="group-n">${items.length}</span></div>`;
     for (const e of items) {
-      const idx = state.entries.indexOf(e);
+      const idx = indexOf.get(e);
       const active = idx === state.current ? " active" : "";
       const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
-      const logo = e.logo ? `<img class="logo" src="${escapeHtml(e.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="logo ph"></span>`;
+      const logoSrc = safeLogoSrc(e.logo);
+      const logo = logoSrc ? `<img class="logo" src="${escapeHtml(logoSrc)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="logo ph"></span>`;
       html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
     }
   }
@@ -514,17 +592,20 @@ function levelSupported(level) {
   // hls.js picks the first/highest rendition by default, which on low-end
   // Android devices is often High@L4.x or AC-3 that MSE rejects outright
   // (NotSupportedError). Probe the declared codecs before starting.
+  if (!level.videoCodec && !level.audioCodec) return true;
   if (typeof MediaSource === "undefined" || !MediaSource.isTypeSupported) return true;
-  const codecs = [level.videoCodec, level.audioCodec].filter(Boolean).join(",");
-  if (!codecs) return true;
-  const video = level.videoCodec ? `video/mp4;codecs="${level.videoCodec}"` : "";
-  const audio = level.audioCodec ? `audio/mp4;codecs="${level.audioCodec}"` : "";
-  if (video && !MediaSource.isTypeSupported(video)) return false;
-  if (audio && !MediaSource.isTypeSupported(audio)) return false;
-  if (codecs.includes("ac-3") || codecs.includes("ec-3")) {
-    return MediaSource.isTypeSupported('audio/mp4;codecs="ac-3"') || MediaSource.isTypeSupported('audio/mp4;codecs="ec-3"');
+  if (level.videoCodec && level.audioCodec) {
+    // Combined probe first: some MSE stacks accept each codec alone but
+    // reject the pair hls.js actually requests.
+    if (MediaSource.isTypeSupported(`video/mp4;codecs="${level.videoCodec},${level.audioCodec}"`)) return true;
   }
+  if (level.videoCodec && !MediaSource.isTypeSupported(`video/mp4;codecs="${level.videoCodec}"`)) return false;
+  if (level.audioCodec && !MediaSource.isTypeSupported(`audio/mp4;codecs="${level.audioCodec}"`)) return false;
   return true;
+}
+
+function dashNeedsProxy(entry, url) {
+  return state.useProxy && (url !== entry.url || isMixedContent(entry.url) || isIpLiteralUrl(entry.url));
 }
 
 function playDash(entry, url) {
@@ -532,26 +613,48 @@ function playDash(entry, url) {
     setStatus("DASH library failed to load — check connection and reload");
     return;
   }
+  requireProxyNotice(entry, url);
   dashPlayer = dashjs.MediaPlayer().create();
-  dashPlayer.initialize(els.video, url, true);
-  dashPlayer.updateSettings({ streaming: { buffer: { fastSwitchEnabled: true } } });
-  // Segment healing: when the manifest came through a proxy (or the
-  // stream is http/IP-literal on an https page), segment fetches hit
-  // the same block. Rewrite segment URLs through the working proxy.
-  if (state.useProxy && (url !== entry.url || isMixedContent(entry.url) || isIpLiteralUrl(entry.url))) {
+  const myDash = dashPlayer;
+  // Settings and the request interceptor must be in place BEFORE
+  // initialize() starts the manifest load, or the first request races
+  // ahead of the rewrite. dash.js 5: addRequestInterceptor(request) ->
+  // Promise<request>; older 4.x: getRequestInterceptor(sync). Probe both.
+  try {
+    dashPlayer.updateSettings({
+      streaming: {
+        retryPartialSegments: true,
+        buffer: { fastSwitchEnabled: true }
+      },
+      debug: { logLevel: dashjs.Debug ? dashjs.Debug.LOG_LEVEL_WARNING : undefined }
+    });
+  } catch (e) { /* older dash.js: settings shape differs, defaults are fine */ }
+  if (dashNeedsProxy(entry, url)) {
     const segProxy = PROXIES_GET[1];
-    dashPlayer.getRequestInterceptor(function (request) {
+    const rewrite = (request) => {
       try {
         const u = new URL(request.url);
-        if (u.protocol === "http:" && (isIpLiteralUrl(request.url) || isMixedContent(request.url))) {
-          request.url = segProxy(request.url);
+        if (u.protocol === "http:" && u.origin.slice(0, 9) !== "https://") {
+          if (isIpLiteralUrl(request.url) || isMixedContent(request.url)) {
+            request.url = segProxy(stripFragment(request.url));
+          }
         }
       } catch (e) { /* leave URL untouched */ }
       return request;
-    });
+    };
+    if (typeof dashPlayer.addRequestInterceptor === "function") {
+      dashPlayer.addRequestInterceptor((req) => Promise.resolve(rewrite(req)));
+    } else if (typeof dashPlayer.getRequestInterceptor === "function") {
+      dashPlayer.getRequestInterceptor(rewrite);
+    }
   }
-  dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, attemptPlay);
+  dashPlayer.initialize(els.video, url, true);
+  dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, () => {
+    if (myDash !== dashPlayer) return;
+    attemptPlay();
+  });
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
+    if (myDash !== dashPlayer) return;
     const code = e && e.error ? e.error.code : "";
     const msg = e && e.error ? (e.error.message || "") : "";
     const errors = (typeof dashjs !== "undefined" && dashjs.MediaPlayer && dashjs.MediaPlayer.errors) || {};
@@ -572,31 +675,42 @@ function playDash(entry, url) {
   });
 }
 
+function requireProxyNotice(entry, url) {
+  if (state.useProxy && url && entry && url !== entry.url) {
+    setStatus("Playing via public proxy — stream URL is visible to the proxy operator");
+  }
+}
+
 function retryWithProxy(entry) {
   // Walk the proxy chain when the direct URL is unreachable
   // (mixed-content block, CORS, or IP-literal host). Direct first
   // always: domain http:// streams auto-upgrade in Chrome anyway.
   // Each step advances one proxy; exhausting the chain gives up.
+  // CORS failures on https:// streams also walk the chain: a missing
+  // Access-Control-Allow-Origin header is the common IPTV case.
   if (!state.useProxy) return false;
-  if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;
-  const chain = proxyChain(entry.url, "GET");
+  if (entry && entry.vlc && (entry.vlc["http-user-agent"] || entry.vlc["http-referrer"])) return false;
+  const chain = proxyChain(entry.url);
   const idx = state._proxyIdx || 0;
   if (idx >= chain.length) return false;
   state._proxyIdx = idx + 1;
   state._triedProxy = true;
-  setStatus(`Direct playback failed — retrying via proxy ${idx + 1}/${chain.length}…`);
+  setStatus(`Direct playback failed — retrying via proxy ${idx + 1}/${chain.length}… (URL visible to proxy operator)`);
   play(entry, state.current, chain[idx]);
   return true;
 }
 
 function play(entry, idx, urlOverride) {
   state.current = idx;
-  state._recoverAt = 0;
-  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; }
+  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; }
   const url = urlOverride || entry.url;
   stopPlayback();
   els.video.removeAttribute("src");
-  if (isDashUrl(url)) {
+  requireProxyNotice(entry, url);
+  if (entry.vlc && (entry.vlc["http-user-agent"] || entry.vlc["http-referrer"])) {
+    setStatus("This stream needs a custom User-Agent/Referer — a browser player cannot send those, so it will likely fail. Direct playback only.");
+  }
+  if (isDashUrl(url, entry) || (entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || ""))) {
     playDash(entry, url);
     els.stage.classList.add("playing");
     pushRecent(entry);
@@ -605,50 +719,98 @@ function play(entry, idx, urlOverride) {
     renderNow();
     return;
     }
-  const isHls = /\.m3u8(\?|$)/i.test(url);
+  const isHls = isHlsUrl(url);
   const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNative && typeof Hls !== "undefined") {
-    hls = new Hls({
+    // When the manifest came through a proxy (or the stream is
+    // http/IP-literal on an https page), hls.js fetches child
+    // playlists and segments at their absolute URLs directly and
+    // re-hits the same block. Rewrite every proxied-mode request
+    // through the working proxy via a custom loader (xhrSetup
+    // cannot re-open a request; the loader subclasses XHRLoader).
+    let hlsLoader = undefined;
+    if (dashNeedsProxy(entry, url) || state._triedProxy) {
+      const segProxy = PROXIES_GET[1];
+      if (Hls.DefaultConfig && Hls.DefaultConfig.loader) {
+        const BaseLoader = Hls.DefaultConfig.loader;
+        hlsLoader = class extends BaseLoader {
+          load(context, config, callbacks) {
+            const u = context && context.url ? String(context.url) : "";
+            if (u && /^http:\/\//i.test(u) && !/^https:\/\/proxy\.cors\.dev\//i.test(u) && !/^https:\/\/allorigins\.dev\//i.test(u) && (isMixedContent(u) || isIpLiteralUrl(u))) {
+              context.url = segProxy(stripFragment(u));
+            }
+            return super.load(context, config, callbacks);
+          }
+        };
+      }
+    }
+    const hlsConfig = {
       enableWorker: true,
       capLevelToPlayerSize: true,
       ignoreDevicePixelRatio: true,
       maxBufferLength: 30,
-      startLevel: -1
-    });
+      startLevel: 0,
+      // Explicit load policies (hls.js 1.6+): short manifest/playlist
+      // budgets so a dead stream fails fast into proxy retry instead
+      // of burning the default retry ladder. Frag budget stays roomy.
+      manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 8000, maxLoadTimeMs: 15000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 2000 }, errorRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 2000 } } },
+      playlistLoadPolicy: { default: { maxTimeToFirstByteMs: 8000, maxLoadTimeMs: 15000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 2000 }, errorRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 2000 } } },
+      fragLoadPolicy: { default: { maxTimeToFirstByteMs: 10000, maxLoadTimeMs: 120000, timeoutRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 4000 }, errorRetry: { maxNumRetry: 2, retryDelayMs: 1000, maxRetryDelayMs: 8000 } } }
+    };
+    if (hlsLoader) hlsConfig.loader = hlsLoader;
+    hls = new Hls(hlsConfig);
+    const myHls = hls;
     hls.loadSource(url);
     hls.attachMedia(els.video);
     hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+      if (myHls !== hls) return;
       const levels = (data && data.levels) || [];
       if (levels.length) {
         // Start on the lowest rendition this device's MSE accepts;
-        // hls.js would otherwise pick one it may reject.
+        // hls.js would otherwise pick one it may reject. Levels are
+        // in manifest order (usually ascending bandwidth).
         let start = levels.findIndex(levelSupported);
         if (start < 0) start = 0;
-        hls.startLevel = start;
-        hls.currentLevel = start;
+        myHls.startLevel = start;
+        myHls.currentLevel = start;
       }
       attemptPlay();
     });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
+      if (myHls !== hls) return;
       if (!data || !data.fatal) return;
       const type = data.type || "";
       const details = data.details || "";
+      if (details === "MANIFEST_INCOMPATIBLE_CODECS" || details === "MANIFEST_NO_CODECS") {
+        failCurrent("No rendition this browser can decode");
+        return;
+      }
+      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_LOAD|EME|LICENSE/i.test(details)) {
+        failCurrent("DRM-protected stream — this browser player cannot play it");
+        return;
+      }
       const now = Date.now();
       if (type === Hls.ErrorTypes.MEDIA_ERROR) {
-        const levels = hls.levels || [];
-        // Codec rejected by this device: recover the MediaSource first
-        // (throttled, per hls.js docs), else step down a rendition.
-        if (now - state._recoverAt > 5000) {
+        const levels = myHls.levels || [];
+        // Codec rejected by this device: recover (bounded attempts),
+        // swap audio codec once, else step down a rendition.
+        const canRecover = now - state._recoverAt > 5000 && state._recoverCount < 3;
+        if (canRecover) {
           state._recoverAt = now;
+          state._recoverCount++;
           setStatus("Recovering stream…");
-          hls.recoverMediaError();
+          if (state._recoverCount === 2 && typeof myHls.swapAudioCodec === "function") {
+            try { myHls.swapAudioCodec(); } catch (e) { /* older hls.js */ }
+          }
+          try { myHls.recoverMediaError(); } catch (e) { /* give up below */ }
           return;
         }
-        if (hls.currentLevel > 0) {
-          let next = hls.currentLevel - 1;
+        if (myHls.currentLevel > 0) {
+          let next = myHls.currentLevel - 1;
           while (next > 0 && !levelSupported(levels[next])) next--;
-          hls.currentLevel = next;
-          hls.startLevel = next;
+          myHls.currentLevel = next;
+          myHls.startLevel = next;
+          state._recoverCount = 0;
           setStatus("Switching to a compatible quality level…");
           return;
         }
@@ -662,14 +824,20 @@ function play(entry, idx, urlOverride) {
         }
         // hls.js already exhausts its load retries before going fatal;
         // restart loading once, then try the proxy, then give up.
-        if (now - state._recoverAt > 5000) {
-          state._recoverAt = now;
+        // Separate timestamp from media recovery so the paths do not
+        // suppress each other.
+        if (now - state._netRetryAt > 5000) {
+          state._netRetryAt = now;
           setStatus("Retrying stream…");
-          hls.startLoad();
+          try { myHls.startLoad(); } catch (e) { /* destroyed */ }
           return;
         }
         if (retryWithProxy(entry)) return;
         failCurrent("Stream unreachable: " + (details || "network error"));
+        return;
+      }
+      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR) {
+        failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
       setStatus("Stream error: " + (details || "fatal"));
@@ -692,9 +860,18 @@ let watchdogTimer = null;
 
 async function acquireWakeLock() {
   if (!("wakeLock" in navigator) || wakeLock) return;
+  if (document.visibilityState !== "visible") return;
   try {
-    wakeLock = await navigator.wakeLock.request("screen");
-    wakeLock.addEventListener("release", () => { wakeLock = null; });
+    const lock = await navigator.wakeLock.request("screen");
+    wakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (wakeLock === lock) wakeLock = null;
+      // The OS can release the lock while the tab stays visible
+      // (battery saver, timeout): re-acquire after a beat.
+      if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended && !wakeLock) {
+        setTimeout(acquireWakeLock, 1000);
+      }
+    });
   } catch (e) { wakeLock = null; }
 }
 
@@ -746,6 +923,7 @@ function stopPlayback() {
   if (hls) { hls.destroy(); hls = null; }
   if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
   stopWatchdog();
+  releaseWakeLock();
   els.video.pause();
 }
 
@@ -754,24 +932,52 @@ function pushRecent(entry) {
   saveRecent();
 }
 
-function playIndex(idx) {
+function playIndex(idx, userInitiated) {
   const e = state.entries[idx];
-  if (e) { state._skipChain = 0; play(e, idx); }
+  if (!e) return;
+  // Auto-skip hops must NOT reset the skip budget, or a playlist of
+  // only dead channels loops forever. Only a user pick (or actual
+  // playback progress, see the watchdog) resets it.
+  if (userInitiated) state._skipChain = 0;
+  play(e, idx);
+}
+
+function artworkTypeFor(src) {
+  const m = /\.(png|jpe?g|webp|svg|gif|bmp|avif)(?:[?#]|$)/i.exec(String(src || ""));
+  if (!m) return "";
+  const ext = m[1].toLowerCase();
+  return ext === "jpg" ? "image/jpeg" : "image/" + ext;
 }
 
 function updateMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const e = state.entries[state.current];
   if (!e) { navigator.mediaSession.metadata = null; return; }
-  const artwork = e.logo ? [{ src: e.logo, sizes: "512x512", type: "image/png" }] : [];
+  const logoSrc = safeLogoSrc(e.logo);
+  const artwork = logoSrc ? [{ src: logoSrc, type: artworkTypeFor(logoSrc) }] : [];
+  const meta = { title: e.name, artist: e.group || "M3UonWeb", album: "M3UonWeb", artwork };
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: e.name,
-      artist: e.group || "M3UonWeb",
-      album: "M3UonWeb",
-      artwork
-    });
-  } catch (err) { /* artwork URL rejected; metadata without artwork still set below */ }
+    navigator.mediaSession.metadata = new MediaMetadata(meta);
+  } catch (err) {
+    // mozilla spec: a bad artwork URL aborts the whole conversion;
+    // fall back to metadata without artwork.
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: meta.title, artist: meta.artist, album: meta.album });
+    } catch (e2) { /* metadata unavailable */ }
+  }
+}
+
+function updateMediaPositionState() {
+  if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
+  const v = els.video;
+  const d = v.duration;
+  // Only finite VOD: live (Infinity/NaN) has no end; setPositionState
+  // throws on negative/NaN/zero-rate and position > duration.
+  if (!isFinite(d) || !(d > 0)) return;
+  const pos = Math.min(Math.max(v.currentTime || 0, 0), d);
+  const rate = v.playbackRate || 1;
+  if (!isFinite(rate) || rate === 0) return;
+  try { navigator.mediaSession.setPositionState({ duration: d, position: pos, playbackRate: rate }); } catch (e) { /* ignore */ }
 }
 
 function setupMediaSession() {
@@ -779,20 +985,38 @@ function setupMediaSession() {
   const handlers = [
     ["play", () => { state.interacted = true; attemptPlay(); }],
     ["pause", () => els.video.pause()],
-    ["previoustrack", () => step(-1)],
-    ["nexttrack", () => step(1)]
+    ["previoustrack", () => { state._skipChain = 0; step(-1); }],
+    ["nexttrack", () => { state._skipChain = 0; step(1); }]
   ];
   for (const [action, handler] of handlers) {
     try { navigator.mediaSession.setActionHandler(action, handler); } catch (e) {}
   }
+  // Seek handlers only make sense for finite VOD; registering them for
+  // live streams surfaces broken seek controls on Android. Registered
+  // once here but guarded per-call; position state is VOD-only too.
+  for (const action of ["seekbackward", "seekforward", "seekto"]) {
+    try { navigator.mediaSession.setActionHandler(action, null); } catch (e) {}
+  }
   els.video.addEventListener("playing", () => {
     navigator.mediaSession.playbackState = "playing";
+    state._recoverCount = 0;
     startWatchdog();
     acquireWakeLock();
+    updateMediaPositionState();
   });
   els.video.addEventListener("pause", () => {
     navigator.mediaSession.playbackState = "paused";
     releaseWakeLock();
+    updateMediaPositionState();
+  });
+  els.video.addEventListener("loadedmetadata", updateMediaPositionState);
+  els.video.addEventListener("timeupdate", () => {
+    // Throttle: position-state writes are cheap but timeupdate is ~4Hz.
+    const now = Date.now();
+    if (!state._posStateAt || now - state._posStateAt >= 1000) {
+      state._posStateAt = now;
+      updateMediaPositionState();
+    }
   });
 }
 
@@ -815,6 +1039,7 @@ function loadEntries(entries, label) {
   state.current = -1;
   state.filterGroup = "";
   state.filterText = "";
+  state._favOnly = false;
   els.search.value = "";
   renderGroups();
   renderList();
@@ -824,26 +1049,54 @@ function loadEntries(entries, label) {
   els.video.removeAttribute("src");
   els.stage.classList.remove("playing");
   setStatus(entries.length ? `${label}: ${entries.length} channels loaded` : "No channels found in that playlist");
-  if (entries.length) playIndex(0);
+  if (entries.length) playIndex(0, true);
 }
 
-function loadFromText(text, label) {
-  loadEntries(parseM3U(text), label || "Playlist");
+function loadFromText(text, label, base) {
+  loadEntries(parseM3U(text, base), label || "Playlist");
+}
+
+const MAX_PLAYLIST_BYTES = 20 * 1024 * 1024;
+
+async function fetchPlaylistWithCap(target) {
+  // Per-attempt timeout + body cap: a hung proxy or a hostile URL
+  // returning gigabytes must not strand the load loop or OOM the tab.
+  let signal = undefined;
+  try { signal = AbortSignal.timeout(15000); } catch (e) { signal = undefined; }
+  const res = await fetch(target, signal ? { signal } : undefined);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const len = Number(res.headers.get("content-length") || 0);
+  if (len > MAX_PLAYLIST_BYTES) throw new Error("playlist too large");
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_PLAYLIST_BYTES) { try { reader.cancel(); } catch (e) {} throw new Error("playlist too large"); }
+      chunks.push(value);
+    }
+    const buf = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.length; }
+    return new TextDecoder().decode(buf);
+  }
+  return await res.text();
 }
 
 async function loadFromUrl(url) {
   setStatus("Fetching…");
   // fetch() is blockable mixed content: http:// from an https page always
   // fails. Try direct, then proxied, before giving up.
-  const attempts = state.useProxy ? [url, ...proxyChain(url, "GET")] : [url];
+  const attempts = state.useProxy ? [url, ...proxyChain(url)] : [url];
   let lastErr = null;
   for (const target of attempts) {
     try {
-      const res = await fetch(target);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const text = await res.text();
+      const text = await fetchPlaylistWithCap(target);
       pushFetchHistory(url);
-      loadFromText(text, "Playlist");
+      loadFromText(text, "Playlist", url);
       return;
     } catch (err) {
       lastErr = err;
@@ -865,7 +1118,7 @@ document.addEventListener("pointerdown", () => {
   }
 }, { passive: true });
 
-els.list.addEventListener("click", (ev) => {
+function handleChanClick(ev) {
   const star = ev.target.closest(".star");
   const btn = ev.target.closest(".chan");
   if (!btn) return;
@@ -880,8 +1133,12 @@ els.list.addEventListener("click", (ev) => {
     renderNow();
     return;
   }
-  if (idx !== state.current) playIndex(idx);
-});
+  if (idx !== state.current) playIndex(idx, true);
+}
+
+els.list.addEventListener("click", handleChanClick);
+// Recent strip renders the same .chan buttons; wire it too (it was dead).
+if (els.recent) els.recent.addEventListener("click", handleChanClick);
 
 els.search.addEventListener("input", () => {
   state.filterText = els.search.value;
@@ -900,8 +1157,8 @@ els.groupFilter.addEventListener("change", () => {
   renderList();
 });
 
-els.prevBtn.addEventListener("click", () => step(-1));
-els.nextBtn.addEventListener("click", () => step(1));
+els.prevBtn.addEventListener("click", () => { state._skipChain = 0; step(-1); });
+els.nextBtn.addEventListener("click", () => { state._skipChain = 0; step(1); });
 els.shuffleBtn.addEventListener("click", () => {
   state.shuffle = !state.shuffle;
   els.shuffleBtn.classList.toggle("on", state.shuffle);
@@ -945,9 +1202,14 @@ el("paste-btn").addEventListener("click", async () => {
   }
 });
 
+let pasteTimer = null;
 el("paste-area").addEventListener("input", (ev) => {
+  // Debounce: typing a playlist char-by-char must not reload mid-type.
   const v = ev.target.value;
-  if (v.includes("#EXTM3U") || v.includes("http")) loadFromText(v, "Pasted playlist");
+  if (pasteTimer) clearTimeout(pasteTimer);
+  pasteTimer = setTimeout(() => {
+    if (v.includes("#EXTM3U") || v.includes("http")) loadFromText(v, "Pasted playlist");
+  }, 800);
 });
 
 document.addEventListener("dragover", (ev) => ev.preventDefault());
@@ -958,22 +1220,32 @@ document.addEventListener("drop", async (ev) => {
 });
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.target === els.search || ev.target === els.urlInput || ev.target === el("paste-area")) return;
-  if (ev.key === "ArrowRight") step(1);
-  else if (ev.key === "ArrowLeft") step(-1);
-  else if (ev.key === " ") { ev.preventDefault(); els.video.paused ? els.video.play() : els.video.pause(); }
+  const t = ev.target;
+  if (t === els.search || t === els.urlInput || t === el("paste-area")) return;
+  if (t && typeof t === "object" && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (ev.key === "ArrowRight") { state._skipChain = 0; step(1); }
+  else if (ev.key === "ArrowLeft") { state._skipChain = 0; step(-1); }
+  else if (ev.key === " ") {
+    ev.preventDefault();
+    if (els.video.paused) attemptPlay(); else els.video.pause();
+  }
 });
 
 els.video.addEventListener("error", () => {
   if (state.current < 0) return;
   const code = els.video.error ? els.video.error.code : 0;
   if (code === 3 && hls) {
-    // MEDIA_ERR_DECODE: give hls.js one MediaSource reset before skipping.
+    // MEDIA_ERR_DECODE: give hls.js a bounded MediaSource reset before
+    // skipping (shared budget with the Hls ERROR handler).
     const now = Date.now();
-    if (now - state._recoverAt > 5000) {
+    if (now - state._recoverAt > 5000 && state._recoverCount < 3) {
       state._recoverAt = now;
+      state._recoverCount++;
       setStatus("Recovering stream…");
-      hls.recoverMediaError();
+      if (state._recoverCount === 2 && typeof hls.swapAudioCodec === "function") {
+        try { hls.swapAudioCodec(); } catch (e) { /* older hls.js */ }
+      }
+      try { hls.recoverMediaError(); } catch (e) { /* fall through to fail */ }
       return;
     }
   }
@@ -1029,13 +1301,35 @@ if (els.proxyBtn) {
   els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
 }
 
+function syncPipButton() {
+  if (!els.pipBtn) return;
+  const supported = "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && typeof els.video.requestPictureInPicture === "function";
+  els.pipBtn.disabled = !supported && !document.pictureInPictureElement;
+  els.pipBtn.textContent = document.pictureInPictureElement ? "⧉ Exit PiP" : "⧉ PiP";
+}
 if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
   if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
-  if (document.pictureInPictureEnabled && els.video.requestPictureInPicture) {
-    els.video.requestPictureInPicture().catch(() => setStatus("Picture-in-picture not available for this stream"));
+  if (!("pictureInPictureEnabled" in document) || !document.pictureInPictureEnabled || typeof els.video.requestPictureInPicture !== "function") {
+    setStatus("Picture-in-picture is not available in this browser");
+    return;
+  }
+  if (els.video.readyState < 1) {
+    setStatus("Start playback first, then open Picture-in-picture");
+    return;
+  }
+  try {
+    await els.video.requestPictureInPicture();
+  } catch (err) {
+    if (err && err.name === "NotAllowedError") setStatus("Picture-in-picture was blocked — tap the button again");
+    else if (err && err.name === "InvalidStateError") setStatus("Picture-in-picture needs the video to be playing first");
+    else setStatus("Picture-in-picture not available for this stream");
   }
 });
-if (els.pipBtn && !document.pictureInPictureEnabled) els.pipBtn.disabled = true;
+document.addEventListener("enterpictureinpicture", syncPipButton, true);
+document.addEventListener("leavepictureinpicture", syncPipButton, true);
+els.video.addEventListener("loadedmetadata", syncPipButton);
+els.video.addEventListener("canplay", syncPipButton);
+syncPipButton();
 
 if (els.exportBtn) els.exportBtn.addEventListener("click", () => {
   if (!state.entries.length) { setStatus("No playlist loaded to export"); return; }
@@ -1050,6 +1344,8 @@ if (els.exportBtn) els.exportBtn.addEventListener("click", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended) acquireWakeLock();
 });
+
+window.addEventListener("pagehide", () => { releaseWakeLock(); });
 
 if (els.fetchHistoryEl) {
   els.fetchHistoryEl.addEventListener("click", (ev) => {
