@@ -2206,12 +2206,35 @@ function isOldTvTheme() {
   return document.documentElement.getAttribute("data-theme") === "oldtv";
 }
 
+function isVideoOnlyFullscreen() {
+  // True when the <video> itself is the fullscreen element (native
+  // controls path): stage siblings/pseudos are outside the top
+  // layer and cannot paint. The video's own pseudos mirror them.
+  return document.fullscreenElement === els.video;
+}
+
 function tvStaticBurst(durationMs) {
+  if (!isOldTvTheme()) return;
   const elx = document.getElementById("tv-static");
-  if (!elx || !isOldTvTheme()) return;
-  elx.classList.add("on");
+  const mirror = isVideoOnlyFullscreen();
+  if (elx) elx.classList.add("on");
+  if (mirror && els.video) els.video.classList.add("tv-static-mirror");
   if (_tvStaticTimer) clearTimeout(_tvStaticTimer);
-  _tvStaticTimer = setTimeout(() => { elx.classList.remove("on"); }, Math.max(300, durationMs || 900));
+  _tvStaticTimer = setTimeout(() => {
+    if (elx) elx.classList.remove("on");
+    if (els.video) els.video.classList.remove("tv-static-mirror");
+  }, Math.max(300, durationMs || 900));
+}
+
+function syncFullscreenCrt() {
+  // Keep CRT state coherent across fullscreen transitions: entering
+  // video-only fullscreen mirrors an active burst onto the video;
+  // leaving clears any mirror. Stage fullscreen needs no mirroring
+  // (the whole subtree renders, CSS handles it).
+  const st = document.getElementById("tv-static");
+  if (!isOldTvTheme()) return;
+  const mirror = isVideoOnlyFullscreen();
+  if (els.video) els.video.classList.toggle("tv-static-mirror", mirror && !!(st && st.classList.contains("on")));
 }
 
 function tvTuneOsd(label) {
@@ -2256,6 +2279,7 @@ function applyTheme(name) {
     const osd = document.getElementById("tv-osd");
     if (st) st.classList.remove("on");
     if (osd) osd.classList.remove("on");
+    if (els.video) els.video.classList.remove("tv-static-mirror");
     document.documentElement.classList.remove("tv-rolling");
     if (_tvStaticTimer) { clearTimeout(_tvStaticTimer); _tvStaticTimer = null; }
     if (_tvOsdTimer) { clearTimeout(_tvOsdTimer); _tvOsdTimer = null; }
@@ -2431,6 +2455,20 @@ function toggleFullscreenSafe() {
   if (root.requestFullscreen) root.requestFullscreen().catch(() => setStatus("Fullscreen is not available here"));
   else if (els.video.webkitEnterFullscreen) els.video.webkitEnterFullscreen();
 }
+
+// CRT in fullscreen (Old TV): stage fullscreen renders the whole
+// subtree (CSS handles it). Video-only fullscreen (native controls
+// button) renders only the video — mirror bursts onto it and say
+// so once, instead of silently losing the effect.
+document.addEventListener("fullscreenchange", () => {
+  syncFullscreenCrt();
+  if (!isOldTvTheme()) return;
+  if (isVideoOnlyFullscreen()) {
+    setStatus("Old TV: video-only fullscreen — scanlines on, static/OSD need stage fullscreen (F key)");
+    tvStaticBurst(650);
+  }
+});
+document.addEventListener("webkitfullscreenchange", () => syncFullscreenCrt());
 
 function togglePipSafe() {
   if (els.pipBtn) els.pipBtn.click();

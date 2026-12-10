@@ -136,6 +136,16 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 [data-theme="oldtv"] #stage:fullscreen::before{background:repeating-linear-gradient(to bottom,transparent 0 3px,rgba(0,0,0,.38) 3px 4px),repeating-linear-gradient(to right,rgba(255,0,0,.06) 0 1px,rgba(0,255,0,.06) 1px 2px,rgba(0,0,255,.06) 2px 3px)}
 [data-theme="oldtv"] #stage:fullscreen::after{background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.62) 100%)}
 [data-theme="oldtv"] #stage:fullscreen #tv-osd{top:22px;right:26px}
+/* Video-only fullscreen (the native controls' fullscreen button):
+   only the <video> subtree renders, so stage siblings/pseudos are
+   invisible by spec. Carry a CRT fallback on the video's OWN
+   pseudo-elements — the only layer guaranteed to paint there.
+   ::backdrop covers letterbox bars; filter applies in all modes. */
+[data-theme="oldtv"] video:fullscreen{filter:saturate(1.15) contrast(1.05)}
+[data-theme="oldtv"] video:fullscreen::backdrop{background:#000}
+[data-theme="oldtv"] video:fullscreen::before{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,transparent 0 3px,rgba(0,0,0,.34) 3px 4px),repeating-linear-gradient(to right,rgba(255,0,0,.05) 0 1px,rgba(0,255,0,.05) 1px 2px,rgba(0,0,255,.05) 2px 3px)}
+[data-theme="oldtv"] video:fullscreen::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.55) 100%)}
+[data-theme="oldtv"] video.tv-static-mirror::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.85;mix-blend-mode:screen;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");background-size:200px 200px;animation:tv-static-jump .28s steps(3) infinite}
 #empty-state{color:var(--muted);text-align:center;padding:2rem 1rem;max-width:520px}
 #empty-state h2{color:var(--fg)}
 #empty-state p{line-height:1.6}

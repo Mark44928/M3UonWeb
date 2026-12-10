@@ -360,7 +360,11 @@ check("boot restores last playlist + channel", src.includes("function restoreLas
 check("muted persisted + honored", src.includes('storageGet("m3u-muted", "0")') && src.includes("function persistMutedPref()") && src.includes("els.video.muted = state.muted;") && src.includes("!state.muted"));
 check("CRT fullscreen CSS", cssSrc.includes("#stage:fullscreen") && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::before') && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::after'));
 check("fullscreen targets stage subtree", src.includes("const root = els.stage || doc.documentElement;"));
-check("sw cache bumped v19", swSrc.includes('"m3uonweb-v19"'));
+// Video-only fullscreen: only the <video> subtree paints, so CRT
+// must ride the video's own pseudos + a mirrored static class.
+check("CRT video-only fullscreen fallback", cssSrc.includes('[data-theme="oldtv"] video:fullscreen::before') && cssSrc.includes("video.tv-static-mirror::after") && src.includes("function isVideoOnlyFullscreen()") && src.includes("document.fullscreenElement === els.video") && src.includes("syncFullscreenCrt()") && src.includes('addEventListener("fullscreenchange"'));
+check("sw cache bumped v19+", /"m3uonweb-v\d\d+"/.test(swSrc));
+check("sw cache bumped v20", swSrc.includes('"m3uonweb-v20"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
