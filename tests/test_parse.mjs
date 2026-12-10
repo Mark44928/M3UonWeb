@@ -279,9 +279,9 @@ check("breakpoint change cleanup", src.includes('window.matchMedia("(max-width:8
 check("sw cache bumped v8+", /"m3uonweb-v[8-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 
 // ---- Playlist history in the search bars ----
-check("history dropdowns markup", shellSrc.includes('id="search-history-list"') && shellSrc.includes('id="url-history-list"') && shellSrc.includes('aria-controls="search-history-list"') && shellSrc.includes('aria-controls="url-history-list"'));
+check("history dropdown markup (URL bar only)", shellSrc.includes('id="url-history-list"') && shellSrc.includes('aria-controls="url-history-list"') && !shellSrc.includes('id="search-history-list"'));
 check("sidebar history block removed", !shellSrc.includes('id="fetch-history"') && !src.includes('group-head">Playlist history'));
-check("history combo wired both bars", src.includes("wireHistoryCombo(els.search, els.searchHistoryList)") && src.includes("wireHistoryCombo(els.urlInput, els.urlHistoryList)"));
+check("history combo URL bar only; channel search separate", src.includes("wireHistoryCombo(els.urlInput, els.urlHistoryList)") && !src.includes("wireHistoryCombo(els.search") && src.includes('els.search.addEventListener("input"') && src.includes('state.filterText = els.search.value'));
 check("history opens on focus", src.includes('input.addEventListener("focus"') && src.includes("openHistoryCombo(combo)"));
 check("history closed combos stay hidden", src.includes("for (const c of historyCombos) if (c.open) renderHistoryCombo(c);") && src.includes("if (!combo.open) { list.hidden = true; return; }") && !src.includes("renderHistoryCombo(c, true)"));
 check("history filters as you type", src.includes("function historyItemsFor(query)") && src.includes("foldText(h.url).includes(q)"));
@@ -318,8 +318,8 @@ check("sw cache bumped v13+", /"m3uonweb-v\d\d+"/.test(swSrc));
 // (loadEntries seeds collapsedGroups from the fresh playlist, so the
 // persisted set can never leak groups across playlists.)
 check("categories collapsed on load", src.includes("state.collapsedGroups = new Set(entries.map((e) => e.group || \"Ungrouped\"));") && src.includes("saveCollapsedGroups();"));
-// (History opens even when empty + re-opens on every keypress, so
-// the channel search bar can never look dead on focus.)
+// (History opens even when empty + re-opens on every keypress on the
+// URL bar, so it can never look dead on focus.)
 check("history opens with empty history", src.includes("combo.open = true;") && !src.includes("if (!state.fetchHistory.length) return;"));
 check("history reopens on type", src.includes("combo.open = true;\n    combo.activeIndex = -1;"));
 // (PiP: busy guard, readiness incl. videoWidth, per-error copy,
@@ -328,7 +328,9 @@ check("pip busy guard", src.includes("let _pipBusy = false;") && src.includes("i
 check("pip readiness checks track", src.includes("function pipReady()") && src.includes("v.videoWidth"));
 check("pip error copy per name", src.includes('name === "NotAllowedError"') && src.includes('name === "InvalidStateError"') && src.includes('name === "NotSupportedError"') && src.includes('name === "SecurityError"'));
 check("pip resyncs on emptied/playing", src.includes('addEventListener("emptied", syncPipButton)') && src.includes('addEventListener("playing", syncPipButton)'));
-check("sw cache bumped v14", swSrc.includes('"m3uonweb-v14"'));
+check("sw cache bumped v14+", /"m3uonweb-v\d\d+"/.test(swSrc));
+check("channel search has clear button, no history", shellSrc.includes('id="search-clear"') && src.includes("els.searchClear") && !src.includes("searchHistoryList"));
+check("sw cache bumped v15", swSrc.includes('"m3uonweb-v15"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

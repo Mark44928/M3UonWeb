@@ -335,8 +335,8 @@ const els = {
   pipBtn: el("pip"),
   proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
-  searchHistoryList: el("search-history-list"),
   urlHistoryList: el("url-history-list"),
+  searchClear: el("search-clear"),
   moreBtn: el("more-btn"),
   morePanel: el("more-panel"),
   sidebar: el("sidebar"),
@@ -521,13 +521,9 @@ function pickHistoryItem(combo, index) {
   if (!h) return;
   combo.input.value = h.url;
   closeHistoryCombo(combo);
+  // Playlist history lives only on the URL bar now. Channel search
+  // is a plain channel filter and never touches playlist history.
   if (combo.input === els.urlInput) {
-    loadFromUrl(h.url);
-  } else if (combo.input === els.search) {
-    // Search bar pick: fill the URL bar too (playlists are the
-    // things history holds) and fetch; channel text search stays
-    // a plain filter (typing filters the channel list live).
-    els.urlInput.value = h.url;
     loadFromUrl(h.url);
   }
   combo.input.focus && combo.input.focus();
@@ -1942,7 +1938,15 @@ document.addEventListener("keydown", (ev) => {
 
 els.search.addEventListener("input", () => {
   state.filterText = els.search.value;
+  if (els.searchClear) els.searchClear.hidden = !els.search.value;
   renderList();
+});
+if (els.searchClear) els.searchClear.addEventListener("click", () => {
+  els.search.value = "";
+  state.filterText = "";
+  els.searchClear.hidden = true;
+  renderList();
+  els.search.focus && els.search.focus();
 });
 
 els.groupFilter.addEventListener("change", () => {
@@ -2285,8 +2289,8 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("pagehide", () => { releaseWakeLock(); });
 
-// History dropdowns on both bars (search channels + playlist URL).
-wireHistoryCombo(els.search, els.searchHistoryList);
+// History dropdown on the playlist URL bar only. Channel search
+// stays a plain live filter above.
 wireHistoryCombo(els.urlInput, els.urlHistoryList);
 document.addEventListener("pointerdown", (ev) => {
   const t = ev.target;

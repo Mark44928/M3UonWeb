@@ -211,6 +211,11 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 .hist-rm:hover{color:var(--danger)}
 .combo-wrap{position:relative;display:inline-flex;flex-direction:column}
 .combo-block{display:flex;width:100%}
+.search-wrap{flex-direction:row;align-items:center}
+.search-wrap input{flex:1;min-width:0}
+#search-clear{background:none;border:none;color:var(--muted);font-size:1.15rem;padding:.25rem .45rem;flex:none}
+#search-clear:hover{color:var(--fg)}
+#search-clear[hidden]{display:none}
 .combo-list{position:absolute;top:calc(100% + 4px);left:0;right:0;min-width:260px;max-width:min(92vw,480px);max-height:46vh;overflow-y:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.45);z-index:40;padding:.35rem}
 .combo-list[hidden]{display:none}
 .combo-head{display:flex;align-items:center;justify-content:space-between;padding:.35rem .5rem .2rem;color:var(--muted);font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
@@ -271,9 +276,9 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
       <div class="side-row side-head-row"><span class="side-title">Channels</span>
         <button id="sheet-close" type="button" aria-label="Close channel list">×</button>
         <button id="sidebar-hide" type="button" aria-expanded="true" aria-controls="sidebar" aria-label="Hide channel list">‹ Hide</button></div>
-      <span class="combo-wrap combo-block">
-        <input id="search" type="text" placeholder="Search channels…" aria-label="Search channels" role="combobox" aria-expanded="false" aria-controls="search-history-list" aria-autocomplete="list" autocomplete="off">
-        <span id="search-history-list" class="combo-list" role="listbox" aria-label="Recent playlists" hidden></span>
+      <span class="combo-wrap combo-block search-wrap">
+        <input id="search" type="text" placeholder="Search channels…" aria-label="Search channels" autocomplete="off">
+        <button id="search-clear" type="button" aria-label="Clear channel search" hidden>×</button>
       </span>
       <select id="group-filter" aria-label="Filter by group"></select>
       <div class="side-row">
@@ -663,8 +668,8 @@ const els = {
   pipBtn: el("pip"),
   proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
-  searchHistoryList: el("search-history-list"),
   urlHistoryList: el("url-history-list"),
+  searchClear: el("search-clear"),
   moreBtn: el("more-btn"),
   morePanel: el("more-panel"),
   sidebar: el("sidebar"),
@@ -849,13 +854,9 @@ function pickHistoryItem(combo, index) {
   if (!h) return;
   combo.input.value = h.url;
   closeHistoryCombo(combo);
+  // Playlist history lives only on the URL bar now. Channel search
+  // is a plain channel filter and never touches playlist history.
   if (combo.input === els.urlInput) {
-    loadFromUrl(h.url);
-  } else if (combo.input === els.search) {
-    // Search bar pick: fill the URL bar too (playlists are the
-    // things history holds) and fetch; channel text search stays
-    // a plain filter (typing filters the channel list live).
-    els.urlInput.value = h.url;
     loadFromUrl(h.url);
   }
   combo.input.focus && combo.input.focus();
@@ -2270,7 +2271,15 @@ document.addEventListener("keydown", (ev) => {
 
 els.search.addEventListener("input", () => {
   state.filterText = els.search.value;
+  if (els.searchClear) els.searchClear.hidden = !els.search.value;
   renderList();
+});
+if (els.searchClear) els.searchClear.addEventListener("click", () => {
+  els.search.value = "";
+  state.filterText = "";
+  els.searchClear.hidden = true;
+  renderList();
+  els.search.focus && els.search.focus();
 });
 
 els.groupFilter.addEventListener("change", () => {
@@ -2613,8 +2622,8 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("pagehide", () => { releaseWakeLock(); });
 
-// History dropdowns on both bars (search channels + playlist URL).
-wireHistoryCombo(els.search, els.searchHistoryList);
+// History dropdown on the playlist URL bar only. Channel search
+// stays a plain live filter above.
 wireHistoryCombo(els.urlInput, els.urlHistoryList);
 document.addEventListener("pointerdown", (ev) => {
   const t = ev.target;
