@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED } = fn();
 
 let passed = 0, failed = 0;
 function check(label, cond) {
@@ -153,7 +153,7 @@ check("export keeps EXTVLCOPT", vlcExport.includes("#EXTVLCOPT:http-user-agent=U
 check("auto-skip not reset by playIndex", !src.includes("if (e) { state._skipChain = 0; play(e, idx); }"));
 check("user play resets skip chain", src.includes("playIndex(idx, true)") && src.includes("state._skipChain = 0; step(1)"));
 check("proxy guard dropped for https CORS", !src.includes('if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;'));
-check("recent strip wired", src.includes('els.recent.addEventListener("click", handleChanClick)'));
+check("recent strip wired", src.includes('els.recent.addEventListener("click", (ev) => {') && src.includes("handleChanClick(ev);"));
 check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxy("));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
 check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
@@ -190,8 +190,35 @@ check("wakelock pending guard", src.includes("wakeLockPending") && src.includes(
 check("sw reload loop-guarded", src.includes('sessionStorage.getItem("m3u-sw-reload")') && src.includes('sessionStorage.setItem("m3u-sw-reload", location.pathname)'));
 check("sw waiting asked to activate", src.includes('waiting.postMessage({ type: "SKIP_WAITING" })') && swSrc.includes('event.data.type === "SKIP_WAITING"'));
 check("sw periodic update check", src.includes("reg.update().catch"));
-check("sw cache bumped v4", swSrc.includes('"m3uonweb-v4"'));
+check("sw cache bumped v4", swSrc.includes('"m3uonweb-v4"') || swSrc.includes('"m3uonweb-v5"'));
 check("export url revoked once", src.includes("if (exportUrl === url)"));
+
+// ---- Logos, Recent cap, More options ----
+check("logo initials two words", logoInitials("BBC News") === "BN");
+check("logo initials one word", logoInitials("HBO") === "HB");
+check("logo initials empty", logoInitials("") === "?");
+check("logo initials whitespace", logoInitials("  CNN   International ") === "CI");
+check("recent collapsed is 3", RECENT_COLLAPSED === 3);
+check("recent expanded is 20", RECENT_EXPANDED === 20);
+check("recent renders more toggle", src.includes('id="recent-more"') && src.includes("More… ("));
+check("recent toggle wired", src.includes('ev.target.id === "recent-more"') && src.includes("state.recentExpanded = !state.recentExpanded"));
+check("recent uses logoHtml", src.includes("const logo = state.showLogos ? logoHtml(e)"));
+check("logo fallback delegated", src.includes('t.hasAttribute("data-logo-fallback")') && src.includes("function onLogoError(img)"));
+check("logo failures remembered", src.includes("_logoFailures.add(src)") && src.includes("_logoFailures.has(src)"));
+check("logo lazy + no-referrer kept", src.includes('loading="lazy" decoding="async" referrerpolicy="no-referrer" data-logo-fallback'));
+check("logos toggle persisted", src.includes('storageGet("m3u-show-logos", "1")') && src.includes('storageSet("m3u-show-logos"'));
+check("hidden channels persisted", src.includes('storageGet("m3u-hidden-channels"') && src.includes('storageSet("m3u-hidden-channels"'));
+check("hidden groups persisted", src.includes('storageGet("m3u-hidden-groups"') && src.includes('storageSet("m3u-hidden-groups"'));
+check("hidden excluded from visible", src.includes("if (isHiddenEntry(e)) return false;"));
+check("hidden groups excluded from filter", src.includes("!state.hiddenGroups.has(e.group"));
+check("autoskip skips hidden", src.includes("step(1, { skipHidden: true })"));
+check("step honors skipHidden", src.includes("const allowed = (i) => !skipHidden") );
+check("more button in shell", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="more-btn"') && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="more-panel"'));
+check("more panel actions", src.includes("Hide channel") && src.includes("Hide group") && src.includes("Copy stream URL") && src.includes("Show hidden"));
+check("more panel track pickers", src.includes("getTracksFor") && src.includes("hls.audioTrack") && src.includes("hls.subtitleTrack") && src.includes("hls.currentLevel"));
+check("more panel toggles mirror", src.includes('id="more-logos"') && src.includes('id="more-shuffle"') && src.includes('id="more-autoskip"') && src.includes('id="more-proxy"'));
+check("escape closes more panel", src.includes('ev.key === "Escape" && state.moreOpen'));
+check("sw cache bumped v5", swSrc.includes('"m3uonweb-v5"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

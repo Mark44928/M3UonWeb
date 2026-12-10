@@ -207,6 +207,42 @@ function safeLogoSrc(logo) {
   return "";
 }
 
+const RECENT_COLLAPSED = 3;
+const RECENT_EXPANDED = 20;
+const _logoFailures = new Set();
+
+function logoInitials(name) {
+  const words = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return words[0].slice(0, 2).toUpperCase();
+}
+
+function logoHtml(entry, extraClass) {
+  const src = safeLogoSrc(entry && entry.logo);
+  const cls = "logo" + (extraClass ? " " + extraClass : "");
+  if (!src || _logoFailures.has(src)) {
+    return `<span class="${cls} ph" aria-hidden="true">${escapeHtml(logoInitials(entry && entry.name))}</span>`;
+  }
+  return `<img class="${cls}" src="${escapeHtml(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-logo-fallback>`;
+}
+
+// Broken logos (404, CORS, mixed-content http on https) swap to an
+// initials placeholder. Delegated capture listener: img error events
+// do not bubble, and this avoids inline handlers (CSP-safe). Failed
+// URLs are remembered so re-renders don't re-request dead hosts.
+function onLogoError(img) {
+  const src = img.getAttribute("src") || "";
+  if (src) _logoFailures.add(src);
+  const parent = img.closest ? img.closest(".chan") : null;
+  const nameEl = parent ? parent.querySelector(".chan-name") : null;
+  const ph = document.createElement("span");
+  ph.className = img.className + " ph";
+  ph.setAttribute("aria-hidden", "true");
+  ph.textContent = logoInitials(nameEl ? nameEl.textContent : "?");
+  img.replaceWith(ph);
+}
+
 // ---------- state ----------
 
 function parseJsonSafe(text, fallback) {
@@ -214,19 +250,30 @@ function parseJsonSafe(text, fallback) {
 }
 
 function asArray(v) { return Array.isArray(v) ? v : []; }
+function asStringSet(v) {
+  const out = new Set();
+  for (const x of asArray(v)) if (typeof x === "string" && x) out.add(x);
+  return out;
+}
 
 const state = {
   entries: [],
   current: -1,
   favorites: new Set(asArray(parseJsonSafe(storageGet("m3u-favs", "[]"), []))),
-  recent: asArray(parseJsonSafe(storageGet("m3u-recent", "[]"), [])),
+  recent: asArray(parseJsonSafe(storageGet("m3u-recent", "[]"), [])).filter((u) => typeof u === "string").slice(0, RECENT_EXPANDED),
   fetchHistory: asArray(parseJsonSafe(storageGet("m3u-fetch-history", "[]"), [])).filter((h) => h && typeof h.url === "string"),
+  hiddenChannels: asStringSet(parseJsonSafe(storageGet("m3u-hidden-channels", "[]"), [])),
+  hiddenGroups: asStringSet(parseJsonSafe(storageGet("m3u-hidden-groups", "[]"), [])),
   filterText: "",
   filterGroup: "",
   shuffle: false,
   interacted: false,
   autoSkip: true,
   useProxy: storageGet("m3u-proxy", "1") !== "0",
+  showLogos: storageGet("m3u-show-logos", "1") !== "0",
+  recentExpanded: false,
+  moreOpen: false,
+  _chainWasUser: false,
   _triedProxy: false,
   _favOnly: false,
   _recoverAt: 0,
@@ -266,7 +313,9 @@ const els = {
   proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
   recent: el("recent"),
-  fetchHistoryEl: el("fetch-history")
+  fetchHistoryEl: el("fetch-history"),
+  moreBtn: el("more-btn"),
+  morePanel: el("more-panel")
 };
 
 function saveFavs() {
@@ -274,7 +323,16 @@ function saveFavs() {
 }
 
 function saveRecent() {
-  storageSet("m3u-recent", JSON.stringify(state.recent.slice(0, 20)));
+  storageSet("m3u-recent", JSON.stringify(state.recent.slice(0, RECENT_EXPANDED)));
+}
+
+function saveHidden() {
+  storageSet("m3u-hidden-channels", JSON.stringify([...state.hiddenChannels].slice(0, 5000)));
+  storageSet("m3u-hidden-groups", JSON.stringify([...state.hiddenGroups]));
+}
+
+function isHiddenEntry(e) {
+  return state.hiddenChannels.has(keyOf(e)) || state.hiddenGroups.has(e.group || "Ungrouped");
 }
 
 // Fetched-playlist history: [{url, at}] newest first, deduped, capped.
@@ -347,9 +405,14 @@ function visibleEntries() {
   return state.entries.filter((e) => {
     if (state._favOnly && !state.favorites.has(keyOf(e))) return false;
     if (state.filterGroup && (e.group || "Ungrouped") !== state.filterGroup) return false;
+    if (isHiddenEntry(e)) return false;
     if (!q) return true;
     return foldText(e.name).includes(q) || foldText(e.group).includes(q) || foldText(e.url).includes(q);
   });
+}
+
+function hiddenCount() {
+  return state.entries.filter((e) => isHiddenEntry(e)).length;
 }
 
 function escapeHtml(s) {
@@ -374,8 +437,7 @@ function renderList() {
       const idx = indexOf.get(e);
       const active = idx === state.current ? " active" : "";
       const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
-      const logoSrc = safeLogoSrc(e.logo);
-      const logo = logoSrc ? `<img class="logo" src="${escapeHtml(logoSrc)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="logo ph"></span>`;
+      const logo = state.showLogos ? logoHtml(e) : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
       html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
     }
   }
@@ -383,22 +445,34 @@ function renderList() {
 }
 
 function renderGroups() {
-  const groups = [...new Set(state.entries.map((e) => e.group || "Ungrouped"))].sort();
+  const groups = [...new Set(state.entries.filter((e) => !state.hiddenGroups.has(e.group || "Ungrouped")).map((e) => e.group || "Ungrouped"))].sort();
   const cur = state.filterGroup;
   els.groupFilter.innerHTML = `<option value="">All groups</option>` + groups.map((g) => `<option value="${escapeHtml(g)}"${g === cur ? " selected" : ""}>${escapeHtml(g)}</option>`).join("") + `<option value="__fav__"${cur === "__fav__" ? " selected" : ""}>★ Favorites</option>`;
 }
 
 function renderRecent() {
   if (!els.recent) return;
-  const items = state.recent
+  const all = state.recent
     .map((url) => state.entries.find((e) => e.url === url))
-    .filter(Boolean)
-    .slice(0, 8);
-  if (!items.length) { els.recent.innerHTML = ""; return; }
+    .filter(Boolean);
+  // Dedupe by entry (same URL listed twice in a playlist).
+  const seen = new Set();
+  const deduped = all.filter((e) => { if (seen.has(e)) return false; seen.add(e); return true; });
+  if (!deduped.length) { els.recent.innerHTML = ""; return; }
+  const expanded = state.recentExpanded;
+  const shown = expanded ? deduped.slice(0, RECENT_EXPANDED) : deduped.slice(0, RECENT_COLLAPSED);
+  const hiddenRest = deduped.length - shown.length;
   let html = `<div class="group-head">Recent</div>`;
-  for (const e of items) {
-    const idx = state.entries.indexOf(e);
-    html += `<button class="chan recent-chan" data-idx="${idx}"><span class="logo ph"></span><span class="chan-name">${escapeHtml(e.name)}</span></button>`;
+  const indexOf = new Map(state.entries.map((e, i) => [e, i]));
+  for (const e of shown) {
+    const idx = indexOf.get(e);
+    const logo = state.showLogos ? logoHtml(e) : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
+    html += `<button class="chan recent-chan" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span></button>`;
+  }
+  if (hiddenRest > 0) {
+    html += `<button type="button" class="recent-more" id="recent-more" aria-expanded="false">More… (${hiddenRest} more)</button>`;
+  } else if (expanded && deduped.length > RECENT_COLLAPSED) {
+    html += `<button type="button" class="recent-more" id="recent-more" aria-expanded="true">Show less</button>`;
   }
   els.recent.innerHTML = html;
 }
@@ -417,6 +491,166 @@ function renderNow() {
   els.favBtn.textContent = state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite";
   els.favBtn.classList.toggle("on", state.favorites.has(keyOf(e)));
   updateMediaSession();
+  renderMorePanel();
+}
+
+// ---------- More options (Televiso-style) ----------
+// One panel, three jobs: current-channel actions (hide channel/group,
+// copy stream URL), playback (audio/subtitle/quality tracks for the
+// running stream), and app toggles (logos, shuffle, auto-skip, proxy,
+// theme mirror). Hidden channels/groups persist on-device and are
+// excluded from the list, group filter, and auto-skip landings.
+
+function trackLabel(t, fallback) {
+  if (!t) return fallback || "—";
+  return t.name || t.lang || t.language || t.id || fallback || "Track";
+}
+
+function currentAudioTracks() {
+  if (hls && Array.isArray(hls.audioTracks)) {
+    return hls.audioTracks.map((t, i) => ({ id: i, label: trackLabel(t, "Audio " + (i + 1)), lang: t.lang || "", selected: i === hls.audioTrack }));
+  }
+  if (dashPlayer && typeof dashPlayer.getTracksFor === "function") {
+    try {
+      const tracks = dashPlayer.getTracksFor("audio") || [];
+      return tracks.map((t, i) => ({ id: i, label: trackLabel(t, "Audio " + (i + 1)), lang: t.lang || "", mediaInfo: t, selected: !!(t.isActive) }));
+    } catch (e) { return []; }
+  }
+  return [];
+}
+
+function currentSubtitleTracks() {
+  if (hls && Array.isArray(hls.subtitleTracks)) {
+    const out = [{ id: -1, label: "Off", selected: hls.subtitleTrack === -1 }];
+    hls.subtitleTracks.forEach((t, i) => out.push({ id: i, label: trackLabel(t, "Subtitles " + (i + 1)), lang: t.lang || "", selected: i === hls.subtitleTrack }));
+    return out;
+  }
+  if (dashPlayer && typeof dashPlayer.getTracksFor === "function") {
+    try {
+      const tracks = dashPlayer.getTracksFor("text") || dashPlayer.getTracksFor("fragmentedText") || [];
+      const out = [{ id: -1, label: "Off", selected: false }];
+      tracks.forEach((t, i) => out.push({ id: i, label: trackLabel(t, "Subtitles " + (i + 1)), lang: t.lang || "", mediaInfo: t, selected: !!(t.isActive) }));
+      return out.length > 1 ? out : [];
+    } catch (e) { return []; }
+  }
+  return [];
+}
+
+function currentLevels() {
+  if (hls && Array.isArray(hls.levels) && hls.levels.length) {
+    return hls.levels.map((l, i) => ({
+      id: i,
+      label: l.height ? `${l.height}p` : (l.bitrate ? Math.round(l.bitrate / 1000) + " kbps" : "Level " + (i + 1)),
+      selected: i === hls.currentLevel
+    }));
+  }
+  if (dashPlayer && typeof dashPlayer.getRepresentationsByType === "function") {
+    try {
+      const reps = dashPlayer.getRepresentationsByType("video") || [];
+      return reps.map((r, i) => ({
+        id: r.id !== undefined ? r.id : i,
+        label: r.height ? `${r.height}p` : (r.bandwidth ? Math.round(r.bandwidth / 1000) + " kbps" : "Quality " + (i + 1)),
+        selected: !!(r.isActive)
+      }));
+    } catch (e) { return []; }
+  }
+  return [];
+}
+
+function setAudioTrack(id) {
+  const gen = state._gen;
+  if (hls) {
+    try { hls.audioTrack = id; setStatus("Audio track set"); } catch (e) { setStatus("Could not switch audio track"); }
+  } else if (dashPlayer && typeof dashPlayer.getTracksFor === "function" && typeof dashPlayer.setCurrentTrack === "function") {
+    try {
+      const tracks = dashPlayer.getTracksFor("audio") || [];
+      if (tracks[id]) dashPlayer.setCurrentTrack(tracks[id]);
+      setStatus("Audio track set");
+    } catch (e) { setStatus("Could not switch audio track"); }
+  }
+  if (gen === state._gen) renderMorePanel();
+}
+
+function setSubtitleTrack(id) {
+  const gen = state._gen;
+  if (hls) {
+    try { hls.subtitleTrack = id; setStatus(id < 0 ? "Subtitles off" : "Subtitles set"); } catch (e) { setStatus("Could not switch subtitles"); }
+  } else if (dashPlayer) {
+    try {
+      if (typeof dashPlayer.setTextTrack === "function") dashPlayer.setTextTrack(id);
+      setStatus(id < 0 ? "Subtitles off" : "Subtitles set");
+    } catch (e) { setStatus("Could not switch subtitles"); }
+  }
+  if (gen === state._gen) renderMorePanel();
+}
+
+function setQualityLevel(id) {
+  const gen = state._gen;
+  if (hls) {
+    try { hls.currentLevel = id; setStatus(id < 0 ? "Quality: Auto" : "Quality set"); } catch (e) { setStatus("Could not switch quality"); }
+  } else if (dashPlayer) {
+    try {
+      if (typeof dashPlayer.setRepresentationForTypeById === "function") dashPlayer.setRepresentationForTypeById("video", id, false);
+      else if (typeof dashPlayer.setRepresentationForTypeByIndex === "function") dashPlayer.setRepresentationForTypeByIndex("video", id, false);
+      setStatus("Quality set");
+    } catch (e) { setStatus("Could not switch quality"); }
+  }
+  if (gen === state._gen) renderMorePanel();
+}
+
+function renderMorePanel() {
+  const host = els.morePanel;
+  if (!host) return;
+  if (!state.moreOpen) { host.innerHTML = ""; host.hidden = true; return; }
+  host.hidden = false;
+  const e = state.entries[state.current];
+  const audio = currentAudioTracks();
+  const subs = currentSubtitleTracks();
+  const levels = currentLevels();
+  const hiddenN = hiddenCount();
+  const opts = (list, cur, action) => list.map((t) =>
+    `<option value="${t.id}"${t.selected ? " selected" : ""}>${escapeHtml(t.label)}${t.lang ? " (" + escapeHtml(t.lang) + ")" : ""}</option>`).join("");
+  let html = `<div class="more-head"><strong>More options</strong><button type="button" class="hist-rm" id="more-close" aria-label="Close options">×</button></div>`;
+  if (e) {
+    html += `<div class="more-row"><span class="more-label">Channel</span><span class="more-val">${escapeHtml(e.name)}</span></div>`;
+    html += `<div class="more-actions">`;
+    html += `<button type="button" id="more-hide-chan">Hide channel</button>`;
+    if (e.group) html += `<button type="button" id="more-hide-group">Hide group “${escapeHtml(e.group)}”</button>`;
+    html += `<button type="button" id="more-copy-url">Copy stream URL</button>`;
+    html += `<button type="button" id="more-fav">${state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite"}</button>`;
+    html += `</div>`;
+  } else {
+    html += `<p class="more-note">Nothing playing right now.</p>`;
+  }
+  if (audio.length > 1) html += `<label class="more-row"><span class="more-label">Audio</span><select id="more-audio" aria-label="Audio track">${opts(audio)}</select></label>`;
+  if (subs.length > 1) html += `<label class="more-row"><span class="more-label">Subtitles</span><select id="more-subs" aria-label="Subtitles">${opts(subs)}</select></label>`;
+  if (levels.length > 1) html += `<label class="more-row"><span class="more-label">Quality</span><select id="more-quality" aria-label="Quality"><option value="-1"${!levels.some((l) => l.selected) ? " selected" : ""}>Auto</option>${opts(levels)}</select></label>`;
+  html += `<div class="more-row"><span class="more-label">Display</span><span class="more-actions">`
+    + `<button type="button" id="more-logos" class="${state.showLogos ? "on" : ""}" aria-pressed="${state.showLogos}">Logos ${state.showLogos ? "on" : "off"}</button>`
+    + `<button type="button" id="more-shuffle" class="${state.shuffle ? "on" : ""}" aria-pressed="${state.shuffle}">Shuffle ${state.shuffle ? "on" : "off"}</button>`
+    + `<button type="button" id="more-autoskip" class="${state.autoSkip ? "on" : ""}" aria-pressed="${state.autoSkip}">Auto-skip ${state.autoSkip ? "on" : "off"}</button>`
+    + `<button type="button" id="more-proxy" class="${state.useProxy ? "on" : ""}" aria-pressed="${state.useProxy}">Proxy ${state.useProxy ? "on" : "off"}</button>`
+    + `</span></div>`;
+  html += `<div class="more-actions">`;
+  if (hiddenN > 0) html += `<button type="button" id="more-unhide">Show hidden (${hiddenN})</button>`;
+  if (state.recent.length) html += `<button type="button" id="more-clear-recent">Clear recent</button>`;
+  if (state.favorites.size) html += `<button type="button" id="more-clear-favs">Clear favorites</button>`;
+  html += `</div>`;
+  html += `<p class="more-note">Hidden channels stay hidden on this device until you show them again. Nothing is uploaded.</p>`;
+  host.innerHTML = html;
+}
+
+function setMoreOpen(open) {
+  state.moreOpen = open;
+  if (els.moreBtn) {
+    els.moreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    els.moreBtn.classList.toggle("on", open);
+  }
+  renderMorePanel();
+  if (open && els.morePanel) {
+    const sel = els.morePanel.querySelector("select, button");
+    if (sel) sel.focus && sel.focus();
+  }
 }
 
 // ---------- playback ----------
@@ -534,8 +768,15 @@ function playDash(entry, url) {
   const myGen = state._gen;
   dashPlayer.on(dashjs.MediaPlayer.events.PLAYBACK_METADATA_LOADED, () => {
     if (myDash !== dashPlayer || myGen !== state._gen) return;
+    if (state.moreOpen) renderMorePanel();
     attemptPlay();
   });
+  if (dashjs.MediaPlayer.events.TRACKS_AVAILABLE) {
+    dashPlayer.on(dashjs.MediaPlayer.events.TRACKS_AVAILABLE, () => {
+      if (myDash !== dashPlayer || myGen !== state._gen) return;
+      if (state.moreOpen) renderMorePanel();
+    });
+  }
   dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
     if (myDash !== dashPlayer || myGen !== state._gen) return;
     const code = e && e.error ? e.error.code : "";
@@ -677,6 +918,13 @@ function play(entry, idx, urlOverride) {
     hls.loadSource(url);
     hls.attachMedia(els.video);
     const myGen = state._gen;
+    const refreshMoreTracks = () => {
+      if (myHls !== hls || myGen !== state._gen) return;
+      if (state.moreOpen) renderMorePanel();
+    };
+    if (Hls.Events.AUDIO_TRACKS_UPDATED) hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshMoreTracks);
+    if (Hls.Events.SUBTITLE_TRACKS_UPDATED) hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, refreshMoreTracks);
+    if (Hls.Events.LEVEL_SWITCHED) hls.on(Hls.Events.LEVEL_SWITCHED, refreshMoreTracks);
     hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
       if (myHls !== hls || myGen !== state._gen) return;
       const levels = (data && data.levels) || [];
@@ -689,6 +937,7 @@ function play(entry, idx, urlOverride) {
         myHls.startLevel = start;
         myHls.currentLevel = start;
       }
+      if (state.moreOpen) renderMorePanel();
       attemptPlay();
     });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -769,6 +1018,7 @@ function play(entry, idx, urlOverride) {
   renderList();
   renderRecent();
   renderNow();
+  if (state.moreOpen) renderMorePanel();
 }
 
 let wakeLock = null;
@@ -870,6 +1120,8 @@ function failCurrent(reason) {
   releaseWakeLock();
   if (state.autoSkip && state.entries.length > 1) {
     state._skipChain++;
+    // Skip over hidden channels too: landing on one would just fail
+    // again and burn budget. The chain counts tried entries.
     if (state._skipChain <= state.entries.length) {
       setStatus(reason + " — skipping to next channel…");
       const gen = state._gen;
@@ -877,7 +1129,7 @@ function failCurrent(reason) {
       state._skipTimer = setTimeout(() => {
         state._skipTimer = null;
         if (gen !== state._gen) return;
-        step(1);
+        step(1, { skipHidden: true });
       }, 600);
       return;
     }
@@ -894,7 +1146,7 @@ function stopPlayback() {
 }
 
 function pushRecent(entry) {
-  state.recent = [keyOf(entry), ...state.recent.filter((u) => u !== keyOf(entry))].slice(0, 20);
+  state.recent = [keyOf(entry), ...state.recent.filter((u) => u !== keyOf(entry))].slice(0, RECENT_EXPANDED);
   saveRecent();
 }
 
@@ -989,13 +1241,32 @@ function setupMediaSession() {
   });
 }
 
-function step(dir) {
+function step(dir, opts) {
+  const skipHidden = opts && opts.skipHidden;
   if (!state.entries.length) return;
+  const allowed = (i) => !skipHidden || !isHiddenEntry(state.entries[i]);
   let idx;
   if (state.shuffle) {
-    do { idx = Math.floor(Math.random() * state.entries.length); } while (state.entries.length > 1 && idx === state.current);
+    let guard = 0;
+    do { idx = Math.floor(Math.random() * state.entries.length); } while ((state.entries.length > 1 && idx === state.current || !allowed(idx)) && ++guard < 50);
+    if (!allowed(idx)) {
+      // Fall through to linear search for any usable channel.
+      for (let k = 1; k <= state.entries.length; k++) {
+        const cand = (state.current + k) % state.entries.length;
+        if (allowed(cand) && cand !== state.current) { idx = cand; break; }
+      }
+    }
   } else {
     idx = state.current < 0 ? 0 : (state.current + dir + state.entries.length) % state.entries.length;
+    if (!allowed(idx)) {
+      let found = -1;
+      for (let k = 1; k <= state.entries.length; k++) {
+        const cand = (((state.current + dir * k) % state.entries.length) + state.entries.length) % state.entries.length;
+        if (allowed(cand)) { found = cand; break; }
+      }
+      if (found < 0) return;
+      idx = found;
+    }
   }
   playIndex(idx);
 }
@@ -1130,7 +1401,118 @@ function handleChanClick(ev) {
 
 els.list.addEventListener("click", handleChanClick);
 // Recent strip renders the same .chan buttons; wire it too (it was dead).
-if (els.recent) els.recent.addEventListener("click", handleChanClick);
+// Its More…/Show less toggle is intercepted first.
+if (els.recent) els.recent.addEventListener("click", (ev) => {
+  if (ev.target && ev.target.id === "recent-more") {
+    state.recentExpanded = !state.recentExpanded;
+    renderRecent();
+    return;
+  }
+  handleChanClick(ev);
+});
+
+// Logo failures anywhere (list, recent, now) swap to initials.
+document.addEventListener("error", (ev) => {
+  const t = ev.target;
+  if (t && t.tagName === "IMG" && t.hasAttribute("data-logo-fallback")) onLogoError(t);
+}, true);
+
+// ---------- More options wiring ----------
+
+function currentEntry() { return state.entries[state.current] || null; }
+
+function hideCurrentChannel() {
+  const e = currentEntry();
+  if (!e) return;
+  state.hiddenChannels.add(keyOf(e));
+  saveHidden();
+  setStatus(`Hidden “${e.name}” — use More options to show hidden channels again`);
+  renderGroups();
+  renderList();
+  renderRecent();
+  renderMorePanel();
+  if (state.entries.length > 1) step(1, { skipHidden: true });
+  else { stopPlayback(); renderNow(); }
+}
+
+function hideCurrentGroup() {
+  const e = currentEntry();
+  if (!e || !e.group) return;
+  state.hiddenGroups.add(e.group);
+  saveHidden();
+  setStatus(`Hidden group “${e.group}”`);
+  if (state.filterGroup === e.group) { state.filterGroup = ""; }
+  renderGroups();
+  renderList();
+  renderRecent();
+  renderMorePanel();
+  if (state.entries.some((x) => !isHiddenEntry(x))) step(1, { skipHidden: true });
+  else { stopPlayback(); renderNow(); }
+}
+
+function unhideAll() {
+  state.hiddenChannels.clear();
+  state.hiddenGroups.clear();
+  saveHidden();
+  setStatus("All channels shown again");
+  renderGroups();
+  renderList();
+  renderRecent();
+  renderMorePanel();
+}
+
+async function copyCurrentUrl() {
+  const e = currentEntry();
+  if (!e) return;
+  try {
+    await navigator.clipboard.writeText(e.url);
+    setStatus("Stream URL copied");
+  } catch (err) {
+    setStatus("Copy blocked — long-press the URL in Now playing to copy it");
+  }
+}
+
+if (els.moreBtn) els.moreBtn.addEventListener("click", () => setMoreOpen(!state.moreOpen));
+if (els.morePanel) {
+  els.morePanel.addEventListener("click", (ev) => {
+    const id = ev.target && ev.target.id;
+    if (!id) return;
+    if (id === "more-close") setMoreOpen(false);
+    else if (id === "more-hide-chan") hideCurrentChannel();
+    else if (id === "more-hide-group") hideCurrentGroup();
+    else if (id === "more-copy-url") copyCurrentUrl();
+    else if (id === "more-fav") { els.favBtn && els.favBtn.click(); }
+    else if (id === "more-logos") {
+      state.showLogos = !state.showLogos;
+      storageSet("m3u-show-logos", state.showLogos ? "1" : "0");
+      renderList(); renderRecent(); renderMorePanel();
+      setStatus(state.showLogos ? "Channel logos on" : "Channel logos off");
+    } else if (id === "more-shuffle") { els.shuffleBtn && els.shuffleBtn.click(); renderMorePanel(); }
+    else if (id === "more-autoskip") { els.autoskipBtn && els.autoskipBtn.click(); renderMorePanel(); }
+    else if (id === "more-proxy") { els.proxyBtn && els.proxyBtn.click(); renderMorePanel(); }
+    else if (id === "more-unhide") unhideAll();
+    else if (id === "more-clear-recent") {
+      state.recent = []; state.recentExpanded = false; saveRecent(); renderRecent(); renderMorePanel();
+      setStatus("Recent cleared");
+    } else if (id === "more-clear-favs") {
+      if (window.confirm("Clear all favorites on this device?")) {
+        state.favorites.clear(); saveFavs(); renderList(); renderNow(); renderMorePanel();
+        setStatus("Favorites cleared");
+      }
+    }
+  });
+  els.morePanel.addEventListener("change", (ev) => {
+    const elx = ev.target;
+    if (!elx || !elx.id) return;
+    const v = Number(elx.value);
+    if (elx.id === "more-audio") setAudioTrack(v);
+    else if (elx.id === "more-subs") setSubtitleTrack(v);
+    else if (elx.id === "more-quality") setQualityLevel(v);
+  });
+}
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && state.moreOpen) setMoreOpen(false);
+});
 
 els.search.addEventListener("input", () => {
   state.filterText = els.search.value;
