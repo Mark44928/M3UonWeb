@@ -2227,14 +2227,34 @@ function tvStaticBurst(durationMs) {
 }
 
 function syncFullscreenCrt() {
-  // Keep CRT state coherent across fullscreen transitions: entering
-  // video-only fullscreen mirrors an active burst onto the video;
-  // leaving clears any mirror. Stage fullscreen needs no mirroring
-  // (the whole subtree renders, CSS handles it).
+  // Keep CRT state coherent across fullscreen transitions. Stage
+  // fullscreen renders the whole subtree (CSS handles it). Video-
+  // only fullscreen on Android hands off to a hardware overlay
+  // outside the compositor: no CSS filter/pseudo paints there, so
+  // only the filter class (desktop engines) applies. Never claim
+  // effects we cannot paint — the fullscreenchange handler tells
+  // the user to use stage fullscreen (F key / More) for full CRT.
   const st = document.getElementById("tv-static");
   if (!isOldTvTheme()) return;
   const mirror = isVideoOnlyFullscreen();
   if (els.video) els.video.classList.toggle("tv-static-mirror", mirror && !!(st && st.classList.contains("on")));
+}
+
+function requestStageFullscreen() {
+  // The ONLY path where CRT overlays can paint: fullscreen the
+  // stage wrapper (video + static + OSD subtree), never the bare
+  // video. Falls back to video webkit fullscreen (iPhone Safari,
+  // which cannot fullscreen arbitrary elements) where effects are
+  // impossible and the hint says so.
+  const root = els.stage || document.documentElement;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (req) {
+    const p = req.call(root);
+    if (p && p.catch) p.catch(() => setStatus("Fullscreen is not available here"));
+    return true;
+  }
+  if (els.video.webkitEnterFullscreen) { els.video.webkitEnterFullscreen(); return true; }
+  return false;
 }
 
 function tvTuneOsd(label) {
@@ -2450,21 +2470,24 @@ if (els.helpPanel) els.helpPanel.addEventListener("click", (ev) => {
 
 function toggleFullscreenSafe() {
   const doc = document;
-  if (doc.fullscreenElement) { doc.exitFullscreen && doc.exitFullscreen().catch(() => {}); return; }
-  const root = els.stage || doc.documentElement;
-  if (root.requestFullscreen) root.requestFullscreen().catch(() => setStatus("Fullscreen is not available here"));
-  else if (els.video.webkitEnterFullscreen) els.video.webkitEnterFullscreen();
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+    if (exit) { const p = exit.call(doc); if (p && p.catch) p.catch(() => {}); }
+    return;
+  }
+  if (!requestStageFullscreen()) setStatus("Fullscreen is not available here");
 }
 
 // CRT in fullscreen (Old TV): stage fullscreen renders the whole
 // subtree (CSS handles it). Video-only fullscreen (native controls
-// button) renders only the video — mirror bursts onto it and say
-// so once, instead of silently losing the effect.
+// button) on Android hands off to a hardware overlay outside the
+// compositor — no CSS paints there. Mirror what little we can and
+// say so honestly instead of silently losing the effect.
 document.addEventListener("fullscreenchange", () => {
   syncFullscreenCrt();
   if (!isOldTvTheme()) return;
   if (isVideoOnlyFullscreen()) {
-    setStatus("Old TV: video-only fullscreen — scanlines on, static/OSD need stage fullscreen (F key)");
+    setStatus("Old TV: this fullscreen is video-only (no CRT overlays possible) — exit and press F for stage fullscreen with full CRT");
     tvStaticBurst(650);
   }
 });

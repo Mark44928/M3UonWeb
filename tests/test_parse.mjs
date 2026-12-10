@@ -359,12 +359,15 @@ check("last channel saved on play", src.includes('storageSet("m3u-last-channel"'
 check("boot restores last playlist + channel", src.includes("function restoreLastPlaylist()") && src.includes("loadFromUrl(last);") && src.includes("resumeLastChannel: true") && src.includes("opts && opts.resumeLastChannel"));
 check("muted persisted + honored", src.includes('storageGet("m3u-muted", "0")') && src.includes("function persistMutedPref()") && src.includes("els.video.muted = state.muted;") && src.includes("!state.muted"));
 check("CRT fullscreen CSS", cssSrc.includes("#stage:fullscreen") && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::before') && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::after'));
-check("fullscreen targets stage subtree", src.includes("const root = els.stage || doc.documentElement;"));
-// Video-only fullscreen: only the <video> subtree paints, so CRT
-// must ride the video's own pseudos + a mirrored static class.
-check("CRT video-only fullscreen fallback", cssSrc.includes('[data-theme="oldtv"] video:fullscreen::before') && cssSrc.includes("video.tv-static-mirror::after") && src.includes("function isVideoOnlyFullscreen()") && src.includes("document.fullscreenElement === els.video") && src.includes("syncFullscreenCrt()") && src.includes('addEventListener("fullscreenchange"'));
+check("fullscreen targets stage subtree", src.includes("const root = els.stage || document.documentElement;") && src.includes("requestStageFullscreen()"));
+// Video-only fullscreen: Android hands off to a hardware overlay
+// outside the compositor — no CSS paints there. Honest fallback:
+// stage-fullscreen request path + status hint naming the limit,
+// best-effort filter/backdrop only (no fake pseudo overlays).
+check("CRT video-only fullscreen honest fallback", cssSrc.includes('[data-theme="oldtv"] video:fullscreen{filter:') && cssSrc.includes("video.tv-static-mirror{filter:") && !cssSrc.includes("video:fullscreen::before") && src.includes("function isVideoOnlyFullscreen()") && src.includes("document.fullscreenElement === els.video") && src.includes("function syncFullscreenCrt()") && src.includes("function requestStageFullscreen()") && src.includes("this fullscreen is video-only (no CRT overlays possible)"));
 check("sw cache bumped v19+", /"m3uonweb-v\d\d+"/.test(swSrc));
-check("sw cache bumped v20", swSrc.includes('"m3uonweb-v20"'));
+check("sw cache bumped v20+", /"m3uonweb-v\d\d+"/.test(swSrc));
+check("sw cache bumped v21", swSrc.includes('"m3uonweb-v21"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
