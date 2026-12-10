@@ -322,16 +322,27 @@ check("categories collapsed on load", src.includes("state.collapsedGroups = new 
 // URL bar, so it can never look dead on focus.)
 check("history opens with empty history", src.includes("combo.open = true;") && !src.includes("if (!state.fetchHistory.length) return;"));
 check("history reopens on type", src.includes("combo.open = true;\n    combo.activeIndex = -1;"));
-// (PiP: busy guard, readiness incl. videoWidth, per-error copy,
-// emptied/playing re-sync — spec failure modes from MDN/Chromium.)
+// (PiP: sync click in the activation window, busy guard, spec-floor
+// readiness, per-error copy, emptied/playing re-sync — MDN/Chromium
+// failure taxonomy. Button gates on support only, never readiness.)
 check("pip busy guard", src.includes("let _pipBusy = false;") && src.includes("if (_pipBusy) return;"));
-check("pip readiness checks track", src.includes("function pipReady()") && src.includes("v.videoWidth"));
+check("pip readiness spec floor", src.includes("function pipReady()") && src.includes("hasVideoTrack") && src.includes("v.readyState < 1"));
+check("pip click is non-async sync request", src.includes('els.pipBtn.addEventListener("click", () => {') && src.includes("promise = els.video.requestPictureInPicture();") && !src.includes('addEventListener("click", async () => {\n  if (_pipBusy)'));
+check("pip button gates on support only", src.includes("els.pipBtn.disabled = _pipBusy || (!inPip && !pipSupported());"));
 check("pip error copy per name", src.includes('name === "NotAllowedError"') && src.includes('name === "InvalidStateError"') && src.includes('name === "NotSupportedError"') && src.includes('name === "SecurityError"'));
 check("pip resyncs on emptied/playing", src.includes('addEventListener("emptied", syncPipButton)') && src.includes('addEventListener("playing", syncPipButton)'));
 check("sw cache bumped v14+", /"m3uonweb-v\d\d+"/.test(swSrc));
 check("channel search has clear button, no history", shellSrc.includes('id="search-clear"') && src.includes("els.searchClear") && !src.includes("searchHistoryList"));
 check("sw cache bumped v15+", /"m3uonweb-v\d\d+"/.test(swSrc));
-check("sw cache bumped v16", swSrc.includes('"m3uonweb-v16"'));
+check("sw cache bumped v16+", /"m3uonweb-v\d\d+"/.test(swSrc));
+// (Quality: manual pin lives in manualLevel, not the playing level;
+// preserveManualLevelOnError stops frag errors resetting it to Auto;
+// the menu must reflect the pin immediately after a switch.)
+check("quality selected from manualLevel", src.includes('typeof hls.manualLevel === "number"') && src.includes("selected: i === manual") && src.includes("playing: i === playing"));
+check("quality auto names playing level", src.includes("Auto (${playingLvl.label})") && src.includes("(playing)"));
+check("quality pin preserved on frag error", src.includes("preserveManualLevelOnError: true"));
+check("quality switch re-renders optimistically", src.includes("Optimistic re-render from manualLevel"));
+check("sw cache bumped v17", swSrc.includes('"m3uonweb-v17"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

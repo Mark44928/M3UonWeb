@@ -800,10 +800,19 @@ function currentSubtitleTracks() {
 
 function currentLevels() {
   if (hls && Array.isArray(hls.levels) && hls.levels.length) {
+    // Auto vs manual is manualLevel/autoLevelEnabled, NOT the level
+    // currently playing. currentLevel says what is on screen;
+    // manualLevel >= 0 means the user pinned a rendition. The menu
+    // must mark the pinned choice (or Auto) from manualLevel, while
+    // a \"(playing)\" suffix names the rendition actually on screen.
+    const manual = typeof hls.manualLevel === "number" ? hls.manualLevel : (hls.autoLevelEnabled ? -1 : hls.currentLevel);
+    const playing = hls.currentLevel;
     return hls.levels.map((l, i) => ({
       id: i,
       label: l.height ? `${l.height}p` : (l.bitrate ? Math.round(l.bitrate / 1000) + " kbps" : "Level " + (i + 1)),
-      selected: i === hls.currentLevel
+      selected: i === manual,
+      playing: i === playing,
+      manual: manual
     }));
   }
   if (dashPlayer && typeof dashPlayer.getRepresentationsByType === "function") {
@@ -849,7 +858,19 @@ function setSubtitleTrack(id) {
 function setQualityLevel(id) {
   const gen = state._gen;
   if (hls) {
-    try { hls.currentLevel = id; setStatus(id < 0 ? "Quality: Auto" : "Quality set"); } catch (e) { setStatus("Could not switch quality"); }
+    try {
+      // Immediate switch: sets manualLevel (persisted pin), flushes
+      // buffer, fetches at the requested rendition right away.
+      hls.currentLevel = id;
+      // Optimistic re-render from manualLevel so the menu reflects
+      // the pin instantly; LEVEL_SWITCHED will confirm the playing
+      // rendition when the playhead reaches it.
+      if (gen === state._gen) renderMorePanel();
+      const picked = id >= 0 && hls.levels && hls.levels[id]
+        ? (hls.levels[id].height ? hls.levels[id].height + "p" : "Level " + (id + 1))
+        : "";
+      setStatus(id < 0 ? "Quality: Auto" : "Quality: " + picked + " (manual)");
+    } catch (e) { setStatus("Could not switch quality"); }
   } else if (dashPlayer) {
     try {
       if (typeof dashPlayer.setRepresentationForTypeById === "function") dashPlayer.setRepresentationForTypeById("video", id, false);
@@ -887,7 +908,12 @@ function renderMorePanel() {
   }
   if (audio.length > 1) html += `<label class="more-row"><span class="more-label">Audio</span><select id="more-audio" aria-label="Audio track">${opts(audio)}</select></label>`;
   if (subs.length > 1) html += `<label class="more-row"><span class="more-label">Subtitles</span><select id="more-subs" aria-label="Subtitles">${opts(subs)}</select></label>`;
-  if (levels.length > 1) html += `<label class="more-row"><span class="more-label">Quality</span><select id="more-quality" aria-label="Quality"><option value="-1"${!levels.some((l) => l.selected) ? " selected" : ""}>Auto</option>${opts(levels)}</select></label>`;
+  if (levels.length > 1) {
+    const manualSel = levels.find((l) => l.selected);
+    const playingLvl = levels.find((l) => l.playing);
+    const autoLabel = playingLvl && manualSel === undefined ? `Auto (${playingLvl.label})` : "Auto";
+    html += `<label class="more-row"><span class="more-label">Quality</span><select id="more-quality" aria-label="Quality"><option value="-1"${!manualSel ? " selected" : ""}>${escapeHtml(autoLabel)}</option>${levels.map((t) => `<option value="${t.id}"${t.selected ? " selected" : ""}>${escapeHtml(t.label)}${t.playing && !t.selected ? " (playing)" : ""}</option>`).join("")}</select></label>`;
+  }
   html += `<div class="more-row"><span class="more-label">Display</span><span class="more-actions">`
     + `<button type="button" id="more-logos" class="${state.showLogos ? "on" : ""}" aria-pressed="${state.showLogos}">Logos ${state.showLogos ? "on" : "off"}</button>`
     + `<button type="button" id="more-shuffle" class="${state.shuffle ? "on" : ""}" aria-pressed="${state.shuffle}">Shuffle ${state.shuffle ? "on" : "off"}</button>`
@@ -1160,6 +1186,11 @@ function play(entry, idx, urlOverride) {
       enableWorker: true,
       capLevelToPlayerSize: true,
       capLevelOnFPSDrop: true,
+      // Keep the user's manual quality pin across transient frag
+      // errors instead of silently resetting manualLevel to Auto
+      // (hls.js default behavior; fatal NETWORK_ERROR still walks
+      // the proxy / fail path above).
+      preserveManualLevelOnError: true,
       ignoreDevicePixelRatio: true,
       maxBufferLength: 30,
       // Bounded MSE buffers: default backBufferLength is Infinity,
@@ -2212,30 +2243,44 @@ function pipSupported() {
 
 function pipReady() {
   const v = els.video;
-  // readyState HAVE_METADATA (1) is the hard floor; a video track
-  // must exist (audio-only streams reject with InvalidStateError).
+  // Spec floor: HAVE_METADATA (1) + a video track. hasVideoTrack /
+  // getVideoPlaybackQuality are non-standard probes; videoWidth is
+  // the interoperable signal. Do NOT hard-require videoWidth > 0
+  // alone: brief MSE metadata lag made the button look dead.
   if (v.readyState < 1) return false;
-  if (typeof v.videoWidth !== "number" || v.videoWidth === 0) {
-    // MSE/native metadata may lag videoWidth briefly; readyState>=2
-    // (HAVE_CURRENT_DATA) with a track-less stream still fails.
-    if (v.readyState < 2) return false;
-  }
+  if (typeof v.hasVideoTrack === "boolean") return v.hasVideoTrack;
   return true;
 }
 
 function syncPipButton() {
   if (!els.pipBtn) return;
   const inPip = !!document.pictureInPictureElement;
-  const supported = pipSupported();
-  els.pipBtn.disabled = !inPip && (!supported || !pipReady());
+  // Gate ONLY on support (+ not busy). Readiness is reported in the
+  // click itself: disabling the button on a flaky readyState probe
+  // read as "PiP doesn't work" with zero feedback.
+  els.pipBtn.disabled = _pipBusy || (!inPip && !pipSupported());
   els.pipBtn.textContent = inPip ? "⧉ Exit PiP" : "⧉ PiP";
   els.pipBtn.setAttribute("aria-label", inPip ? "Exit picture-in-picture" : "Enter picture-in-picture");
 }
 let _pipBusy = false;
-if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
+function handlePipError(err) {
+  const name = err && err.name ? err.name : "";
+  if (name === "NotAllowedError") setStatus("Picture-in-picture blocked — tap PiP again while the video is playing");
+  else if (name === "InvalidStateError") setStatus("Picture-in-picture needs video frames first — press play, then PiP");
+  else if (name === "NotSupportedError") setStatus("Picture-in-picture is not supported for this stream/browser");
+  else if (name === "SecurityError") setStatus("Picture-in-picture blocked by this site's policy");
+  else setStatus("Picture-in-picture failed (" + (name || "unknown") + ") — try again while playing");
+  return name;
+}
+if (els.pipBtn) els.pipBtn.addEventListener("click", () => {
+  // NON-async handler: call requestPictureInPicture() synchronously
+  // in the activation window. An async prefix (awaiting anything,
+  // even a resolved promise) can burn transient activation on
+  // Android Chrome and surface as a silent NotAllowedError.
   if (_pipBusy) return;
   if (document.pictureInPictureElement) {
-    try { await document.exitPictureInPicture(); } catch (e) { /* already exited */ }
+    const p = document.exitPictureInPicture();
+    if (p && p.catch) p.catch(() => {});
     syncPipButton();
     return;
   }
@@ -2251,22 +2296,28 @@ if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
   }
   _pipBusy = true;
   els.pipBtn.disabled = true;
+  let promise = null;
+  let syncError = null;
   try {
-    // Must stay in the click handler's activation window: call it
-    // synchronously here, never await playback promises first.
-    await els.video.requestPictureInPicture();
-    setStatus("Picture-in-picture on");
+    promise = els.video.requestPictureInPicture();
   } catch (err) {
-    const name = err && err.name ? err.name : "";
-    if (name === "NotAllowedError") setStatus("Picture-in-picture blocked — tap PiP again while the video is playing");
-    else if (name === "InvalidStateError") setStatus("Picture-in-picture needs video frames first — press play, then PiP");
-    else if (name === "NotSupportedError") setStatus("Picture-in-picture is not supported for this stream/browser");
-    else if (name === "SecurityError") setStatus("Picture-in-picture blocked by this site's policy");
-    else setStatus("Picture-in-picture failed (" + (name || "unknown") + ") — try again while playing");
-  } finally {
-    _pipBusy = false;
-    syncPipButton();
+    syncError = err;
   }
+  if (syncError) {
+    _pipBusy = false;
+    handlePipError(syncError);
+    syncPipButton();
+    return;
+  }
+  Promise.resolve(promise).then(() => {
+    _pipBusy = false;
+    setStatus("Picture-in-picture on");
+    syncPipButton();
+  }).catch((err) => {
+    _pipBusy = false;
+    handlePipError(err);
+    syncPipButton();
+  });
 });
 document.addEventListener("enterpictureinpicture", syncPipButton, true);
 document.addEventListener("leavepictureinpicture", syncPipButton, true);
