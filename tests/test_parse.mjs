@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, RECENT_COLLAPSED, RECENT_EXPANDED } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -111,7 +111,7 @@ check("group counts", grouped[0][1].length === 1 && grouped[2][1].length === 2);
 // Fetch-history helpers (source-level guards; storage itself needs a DOM).
 check("fetch history wired", src.includes("m3u-fetch-history") && src.includes("pushFetchHistory") && src.includes("renderFetchHistory"));
 check("history recorded on fetch", src.includes("pushFetchHistory(url)"));
-check("history dedupes by url", src.includes("h.url !== clean"));
+check("history dedupes by url (case-insensitive)", src.includes("normalizedHistoryUrl(h.url).toLowerCase() !== clean.toLowerCase()"));
 check("history capped fetch", src.includes("MAX_PLAYLIST_BYTES") && src.includes("20 * 1024 * 1024"));
 
 // DASH / mixed-content / IP detection
@@ -155,7 +155,7 @@ check("export keeps EXTVLCOPT", vlcExport.includes("#EXTVLCOPT:http-user-agent=U
 check("auto-skip not reset by playIndex", !src.includes("if (e) { state._skipChain = 0; play(e, idx); }"));
 check("user play resets skip chain", src.includes("playIndex(idx, true)") && src.includes("state._skipChain = 0; step(1)"));
 check("proxy guard dropped for https CORS", !src.includes('if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;'));
-check("recent strip wired", src.includes('els.recent.addEventListener("click", (ev) => {') && src.includes("handleChanClick(ev);"));
+check("recent strip removed", !src.includes("function renderRecent") && !src.includes("pushRecent(entry)") && !readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="recent"'));
 check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxy("));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
 check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
@@ -195,16 +195,14 @@ check("sw periodic update check", src.includes("reg.update().catch"));
 check("sw cache bumped v4+", /"m3uonweb-v[4-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 check("export url revoked once", src.includes("if (exportUrl === url)"));
 
-// ---- Logos, Recent cap, More options ----
+// ---- Logos + More options (Recent strip removed) ----
 check("logo initials two words", logoInitials("BBC News") === "BN");
 check("logo initials one word", logoInitials("HBO") === "HB");
 check("logo initials empty", logoInitials("") === "?");
 check("logo initials whitespace", logoInitials("  CNN   International ") === "CI");
-check("recent collapsed is 3", RECENT_COLLAPSED === 3);
-check("recent expanded is 20", RECENT_EXPANDED === 20);
-check("recent renders more toggle", src.includes('id="recent-more"') && src.includes("More… ("));
-check("recent toggle wired", src.includes('ev.target.id === "recent-more"') && src.includes("state.recentExpanded = !state.recentExpanded"));
-check("recent uses logoHtml", src.includes("const logo = state.showLogos ? logoHtml(e)"));
+check("recent constants gone", !src.includes("RECENT_COLLAPSED") && !src.includes("RECENT_EXPANDED") && !src.includes("state.recent"));
+check("recent more-toggle gone", !src.includes('id="recent-more"') && !src.includes("state.recentExpanded"));
+check("channel rows roomy", readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes(".chan{display:flex") && readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes("gap:.8rem") && readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes("padding:.65rem .7rem") && readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes(".logo{width:52px;height:34px"));
 check("logo fallback delegated", src.includes('t.hasAttribute("data-logo-fallback")') && src.includes("function onLogoError(img)"));
 check("logo failures remembered", src.includes("_logoFailures.add(src)") && src.includes("_logoFailures.has(src)"));
 check("logo lazy + no-referrer kept", src.includes('loading="lazy" decoding="async" referrerpolicy="no-referrer" data-logo-fallback'));
@@ -219,7 +217,7 @@ check("more button in shell", readFileSync(new URL("../index.html", import.meta.
 check("more panel actions", src.includes("Hide channel") && src.includes("Hide group") && src.includes("Copy stream URL") && src.includes("Show hidden"));
 check("more panel track pickers", src.includes("getTracksFor") && src.includes("hls.audioTrack") && src.includes("hls.subtitleTrack") && src.includes("hls.currentLevel"));
 check("more panel toggles mirror", src.includes('id="more-logos"') && src.includes('id="more-shuffle"') && src.includes('id="more-autoskip"') && src.includes('id="more-proxy"'));
-check("escape closes more panel", src.includes('ev.key === "Escape" && state.moreOpen'));
+check("escape closes layers innermost-first", src.includes("const openCombo = historyCombos.find((c) => c.open);") && src.includes("if (state.moreOpen) setMoreOpen(false);"));
 check("sw cache bumped v5+", /"m3uonweb-v[5-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 
 // ---- Polish pass ----
@@ -263,7 +261,7 @@ check("sidebar More toggle", src.includes('id="more-sidebar"') && src.includes('
 check("rail now-playing text", src.includes("els.railNow") && src.includes("els.railNow.textContent = e.name;"));
 check("list scroll preserved on render", src.includes("const prevScroll = els.list ? els.list.scrollTop : 0;") && src.includes("els.list.scrollTop = prevScroll;"));
 check("playing row scrolled into view", src.includes('row.scrollIntoView({ block: "nearest" })'));
-check("sw cache bumped v7", swSrc.includes('"m3uonweb-v7"') || swSrc.includes('"m3uonweb-v8"'));
+check("sw cache bumped v7+", /"m3uonweb-v[7-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 
 // ---- Tablet + narrow phone layouts ----
 check("compact breakpoint fn", src.includes("function isCompactWidth()") && src.includes('"(max-width:599px)"'));
@@ -278,7 +276,21 @@ check("tablet large targets", cssSrc.includes("@media(pointer:coarse) and (min-w
 check("sheet swipe open/close", src.includes("py - ev.clientY > 36") && src.includes("dy > 48 && dy > dx * 1.4"));
 check("sheet now-playing label", src.includes("els.sheetNow.textContent = e.name;") && src.includes('logoHtml(e, "logo-sm")'));
 check("breakpoint change cleanup", src.includes('window.matchMedia("(max-width:839px)")') && src.includes("onBreakpoint"));
-check("sw cache bumped v8", swSrc.includes('"m3uonweb-v8"'));
+check("sw cache bumped v8+", /"m3uonweb-v[8-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
+
+// ---- Playlist history in the search bars ----
+check("history dropdowns markup", shellSrc.includes('id="search-history-list"') && shellSrc.includes('id="url-history-list"') && shellSrc.includes('aria-controls="search-history-list"') && shellSrc.includes('aria-controls="url-history-list"'));
+check("sidebar history block removed", !shellSrc.includes('id="fetch-history"') && !src.includes('group-head">Playlist history'));
+check("history combo wired both bars", src.includes("wireHistoryCombo(els.search, els.searchHistoryList)") && src.includes("wireHistoryCombo(els.urlInput, els.urlHistoryList)"));
+check("history opens on focus", src.includes('input.addEventListener("focus"') && src.includes("openHistoryCombo(combo)"));
+check("history filters as you type", src.includes("function historyItemsFor(query)") && src.includes("foldText(h.url).includes(q)"));
+check("history keyboard nav", src.includes('ev.key === "ArrowDown"') && src.includes('ev.key === "ArrowUp"') && src.includes("aria-activedescendant"));
+check("history Enter picks, Escape closes", src.includes("pickHistoryItem(combo, combo.activeIndex)") && src.includes('ev.key === "Escape"'));
+check("history Delete removes active", src.includes('ev.key === "Delete"') && src.includes("removeFetchHistory(h.url)"));
+check("history per-item remove + clear all", src.includes("[data-combo-rm]") && src.includes("[data-combo-clear]") && src.includes("Clear all"));
+check("history dedupe case-insensitive", src.includes("normalizedHistoryUrl(h.url).toLowerCase()"));
+check("history CSS dropdown", cssSrc.includes(".combo-list{") && cssSrc.includes(".combo-item{") && cssSrc.includes(".combo-rm{"));
+check("sw cache bumped v9+", /"m3uonweb-v[9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

@@ -118,17 +118,18 @@ aside{background:var(--panel);border-right:1px solid var(--line);display:flex;fl
 [data-view="grid"] .chan-name{white-space:normal;text-align:center;line-height:1.25}
 [data-view="grid"] .star{position:absolute}
 [data-view="grid"] .chan{position:relative}
-#count{color:var(--muted);font-size:.82rem;padding:0 .7rem .3rem}
-#list{flex:1;overflow-y:auto;padding:.4rem}
-.group-head{font-weight:700;color:var(--accent2);padding:.7rem .5rem .25rem;font-size:.85rem;text-transform:uppercase;letter-spacing:.03em}
-.group-n{color:var(--muted);font-size:.75rem;font-weight:400}
-.chan{display:flex;align-items:center;gap:.55rem;width:100%;text-align:left;background:transparent;border:1px solid transparent;padding:.42rem .5rem;border-radius:8px}
+#count{color:var(--muted);font-size:.88rem;padding:.5rem .9rem .4rem}
+#list{flex:1;overflow-y:auto;padding:.6rem .55rem 1rem}
+.group-head{font-weight:700;color:var(--accent2);padding:1.1rem .7rem .45rem;font-size:.88rem;text-transform:uppercase;letter-spacing:.03em}
+.group-head:first-child{padding-top:.45rem}
+.group-n{color:var(--muted);font-size:.78rem;font-weight:400}
+.chan{display:flex;align-items:center;gap:.8rem;width:100%;text-align:left;background:transparent;border:1px solid transparent;padding:.65rem .7rem;border-radius:10px;margin-bottom:.3rem}
 .chan:hover{background:var(--panel2)}
 .chan.active{background:var(--accent);color:#fff}
-.logo{width:34px;height:22px;object-fit:contain;border-radius:4px;background:#000;flex:none;display:inline-flex;align-items:center;justify-content:center}
-.logo.ph{background:var(--panel2);color:var(--muted);border:1px solid var(--line);font-size:.62rem;font-weight:700;letter-spacing:.02em}
-.chan-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.star{color:var(--accent2);font-size:1rem;flex:none}
+.logo{width:52px;height:34px;object-fit:contain;border-radius:6px;background:#000;flex:none;display:inline-flex;align-items:center;justify-content:center}
+.logo.ph{background:var(--panel2);color:var(--muted);border:1px solid var(--line);font-size:.68rem;font-weight:700;letter-spacing:.02em}
+.chan-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:1rem;line-height:1.35}
+.star{color:var(--accent2);font-size:1.15rem;flex:none;padding:.15rem .3rem}
 .chan.active .star{color:#fff}
 section{display:flex;flex-direction:column;min-height:0;min-width:0}
 #stage{flex:1;background:#000;display:flex;align-items:center;justify-content:center;min-height:0}
@@ -147,11 +148,7 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 [data-theme="yellen"]{--bg:#171408;--panel:#24200C;--panel2:#332B10;--fg:#F3E8B8;--muted:#A79765;--accent:#6E5B25;--accent2:#F2D14E;--line:#3D3312;--danger:#C76A52}
 [data-theme="mono"]{--bg:#0B0B0B;--panel:#161616;--panel2:#222222;--fg:#F0F0F0;--muted:#999999;--accent:#555555;--accent2:#DDDDDD;--line:#2A2A2A;--danger:#FF6B6B}
 #theme-sel{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.45rem}
-#recent{border-bottom:1px solid var(--line);padding:.2rem .4rem .5rem}
-#recent:empty{display:none}
-.recent-chan{opacity:.85}
-.recent-more{background:none;border:none;color:var(--accent2);font-size:.85rem;font-weight:600;padding:.45rem .6rem;width:100%;text-align:left}
-.recent-more:hover{color:var(--fg)}
+
 #more-panel{background:var(--panel);border-top:1px solid var(--line);padding:.6rem .9rem .8rem;display:flex;flex-direction:column;gap:.55rem}
 #more-panel[hidden]{display:none}
 .more-head{display:flex;align-items:center;justify-content:space-between}
@@ -169,14 +166,30 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 @media(pointer:coarse) and (min-width:600px){button{min-height:52px;padding:.7rem 1.1rem}select{min-height:52px}input[type=text],input[type=url],textarea{min-height:52px;font-size:1rem}.chan{min-height:52px}}
 @media(pointer:coarse){button{min-height:44px}select{min-height:44px}input[type=text],input[type=url]{min-height:44px}.chan{min-height:44px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-#fetch-history{border-bottom:1px solid var(--line);padding:.2rem .4rem .5rem}
-#fetch-history:empty{display:none}
-.hist-row{display:flex;align-items:center;gap:.2rem}
-.hist-chan{flex:1;min-width:0}
+/* Playlist-history dropdowns (search bar + URL bar comboboxes).
+   The old sidebar history block is gone; .hist-rm is kept for the
+   More-panel/help close buttons that reuse the class. */
 .hist-rm{background:none;border:none;color:var(--muted);font-size:1.1rem;padding:.2rem .5rem;flex:none}
 .hist-rm:hover{color:var(--danger)}
-.hist-clear{background:none;border:none;color:var(--muted);font-size:.72rem;font-weight:400;text-transform:none;letter-spacing:0;padding:.1rem .4rem;float:right}
-.hist-clear:hover{color:var(--danger)}
+.combo-wrap{position:relative;display:inline-flex;flex-direction:column}
+.combo-block{display:flex;width:100%}
+.combo-list{position:absolute;top:calc(100% + 4px);left:0;right:0;min-width:260px;max-width:min(92vw,480px);max-height:46vh;overflow-y:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.45);z-index:40;padding:.35rem}
+.combo-list[hidden]{display:none}
+.combo-head{display:flex;align-items:center;justify-content:space-between;padding:.35rem .5rem .2rem;color:var(--muted);font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.combo-clear{background:none;border:none;color:var(--accent2);font-size:.78rem;font-weight:600;padding:.2rem .4rem;text-transform:none;letter-spacing:0}
+.combo-clear:hover{color:var(--fg)}
+.combo-row{display:flex;align-items:center;gap:.2rem;border-radius:8px}
+.combo-row.active,.combo-row:hover{background:var(--panel)}
+.combo-item{flex:1;min-width:0;display:flex;align-items:center;gap:.55rem;background:none;border:none;text-align:left;padding:.5rem .55rem;border-radius:8px}
+.combo-item:hover{background:none}
+.combo-clock{flex:none;font-size:.9rem;opacity:.75}
+.combo-text{flex:1;min-width:0;display:flex;flex-direction:column}
+.combo-title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.combo-sub{color:var(--muted);font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.combo-rm{background:none;border:none;color:var(--muted);font-size:1.05rem;padding:.35rem .5rem;flex:none;border-radius:8px}
+.combo-rm:hover{color:var(--danger)}
+.combo-empty{padding:.7rem .6rem;color:var(--muted);font-size:.88rem;text-align:center}
+@media(pointer:coarse){.combo-item{min-height:48px}.combo-rm{min-height:48px;min-width:48px}}
 
 </style>
 </head>
@@ -186,7 +199,10 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
   <div class="toolbar">
     <button id="open-file" type="button">📂 Open .m3u</button>
     <input id="file-input" type="file" accept=".m3u,.m3u8,.txt" hidden>
-    <input id="url-input" type="url" placeholder="https://example.com/list.m3u8" aria-label="Playlist URL">
+    <span class="combo-wrap">
+      <input id="url-input" type="url" placeholder="https://example.com/list.m3u8" aria-label="Playlist URL" role="combobox" aria-expanded="false" aria-controls="url-history-list" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <span id="url-history-list" class="combo-list" role="listbox" aria-label="Recent playlists" hidden></span>
+    </span>
     <button id="load-url" type="button">Fetch</button>
     <button id="paste-btn" type="button">📋 Paste</button>
     <button id="sample-btn" type="button">▶ Sample</button>
@@ -216,7 +232,10 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
       <div class="side-row side-head-row"><span class="side-title">Channels</span>
         <button id="sheet-close" type="button" aria-label="Close channel list">×</button>
         <button id="sidebar-hide" type="button" aria-expanded="true" aria-controls="sidebar" aria-label="Hide channel list">‹ Hide</button></div>
-      <input id="search" type="text" placeholder="Search channels…" aria-label="Search channels">
+      <span class="combo-wrap combo-block">
+        <input id="search" type="text" placeholder="Search channels…" aria-label="Search channels" role="combobox" aria-expanded="false" aria-controls="search-history-list" aria-autocomplete="list" autocomplete="off">
+        <span id="search-history-list" class="combo-list" role="listbox" aria-label="Recent playlists" hidden></span>
+      </span>
       <select id="group-filter" aria-label="Filter by group"></select>
       <div class="side-row">
         <select id="sort-sel" aria-label="Sort channels">
@@ -230,8 +249,6 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
       <textarea id="paste-area" placeholder="Paste M3U text here…" style="display:none" aria-label="Paste M3U text"></textarea>
     </div>
     <div id="count"></div>
-    <div id="recent"></div>
-    <div id="fetch-history"></div>
     <div id="list"></div>
   </aside>
   <div id="sidebar-scrim" hidden></div>
@@ -495,8 +512,6 @@ function safeLogoSrc(logo) {
   return "";
 }
 
-const RECENT_COLLAPSED = 3;
-const RECENT_EXPANDED = 20;
 const _logoFailures = new Set();
 
 function logoInitials(name) {
@@ -548,7 +563,6 @@ const state = {
   entries: [],
   current: -1,
   favorites: new Set(asArray(parseJsonSafe(storageGet("m3u-favs", "[]"), []))),
-  recent: asArray(parseJsonSafe(storageGet("m3u-recent", "[]"), [])).filter((u) => typeof u === "string").slice(0, RECENT_EXPANDED),
   fetchHistory: asArray(parseJsonSafe(storageGet("m3u-fetch-history", "[]"), [])).filter((h) => h && typeof h.url === "string"),
   hiddenChannels: asStringSet(parseJsonSafe(storageGet("m3u-hidden-channels", "[]"), [])),
   hiddenGroups: asStringSet(parseJsonSafe(storageGet("m3u-hidden-groups", "[]"), [])),
@@ -565,7 +579,6 @@ const state = {
   gestures: storageGet("m3u-gestures", "1") !== "0",
   sidebarHidden: storageGet("m3u-sidebar", "shown") === "hidden",
   sidebarOverlayOpen: false,
-  recentExpanded: false,
   moreOpen: false,
   helpOpen: false,
   _chainWasUser: false,
@@ -607,8 +620,8 @@ const els = {
   pipBtn: el("pip"),
   proxyBtn: el("proxy-btn"),
   exportBtn: el("export-btn"),
-  recent: el("recent"),
-  fetchHistoryEl: el("fetch-history"),
+  searchHistoryList: el("search-history-list"),
+  urlHistoryList: el("url-history-list"),
   moreBtn: el("more-btn"),
   morePanel: el("more-panel"),
   sidebar: el("sidebar"),
@@ -631,10 +644,6 @@ function saveFavs() {
   storageSet("m3u-favs", JSON.stringify([...state.favorites]));
 }
 
-function saveRecent() {
-  storageSet("m3u-recent", JSON.stringify(state.recent.slice(0, RECENT_EXPANDED)));
-}
-
 function saveHidden() {
   storageSet("m3u-hidden-channels", JSON.stringify([...state.hiddenChannels].slice(0, 5000)));
   storageSet("m3u-hidden-groups", JSON.stringify([...state.hiddenGroups]));
@@ -645,31 +654,39 @@ function isHiddenEntry(e) {
 }
 
 // Fetched-playlist history: [{url, at}] newest first, deduped, capped.
+// Surfaced as a recent-searches dropdown on the search + URL bars
+// (Material focused-search / APG combobox pattern), not as a sidebar
+// block: it appears on focus, filters as you type, supports arrow
+// keys + Enter/Escape/Delete, per-item ×, and Clear all.
 function saveFetchHistory() {
   storageSet("m3u-fetch-history", JSON.stringify(state.fetchHistory.slice(0, 20)));
 }
 
+function normalizedHistoryUrl(u) {
+  return String(u || "").trim();
+}
+
 function pushFetchHistory(url) {
-  const clean = String(url || "").trim();
+  const clean = normalizedHistoryUrl(url);
   if (!clean) return;
   state.fetchHistory = [
     { url: clean, at: Date.now() },
-    ...state.fetchHistory.filter((h) => h.url !== clean)
+    ...state.fetchHistory.filter((h) => normalizedHistoryUrl(h.url).toLowerCase() !== clean.toLowerCase())
   ].slice(0, 20);
   saveFetchHistory();
-  renderFetchHistory();
+  renderHistoryDropdowns();
 }
 
 function removeFetchHistory(url) {
   state.fetchHistory = state.fetchHistory.filter((h) => h.url !== url);
   saveFetchHistory();
-  renderFetchHistory();
+  renderHistoryDropdowns();
 }
 
 function clearFetchHistory() {
   state.fetchHistory = [];
   saveFetchHistory();
-  renderFetchHistory();
+  renderHistoryDropdowns();
 }
 
 function shortHost(url) {
@@ -681,18 +698,184 @@ function shortHost(url) {
   }
 }
 
-function renderFetchHistory() {
-  const host = els.fetchHistoryEl;
-  if (!host) return;
-  if (!state.fetchHistory.length) {
-    host.innerHTML = "";
+// ----- History combobox dropdowns (search bar + URL bar) -----
+
+const historyCombos = []; // {input, list, open, activeIndex, items}
+let _historyCloseTimer = null;
+
+function historyItemsFor(query) {
+  const q = foldText(String(query || "").trim());
+  const all = state.fetchHistory;
+  if (!q) return all.slice();
+  return all.filter((h) => foldText(h.url).includes(q) || foldText(shortHost(h.url)).includes(q));
+}
+
+function comboOptionId(prefix, i) { return prefix + "-opt-" + i; }
+
+function renderHistoryDropdowns() {
+  for (const c of historyCombos) renderHistoryCombo(c, true);
+}
+
+function renderHistoryCombo(combo, keepOpen) {
+  const { input, list } = combo;
+  if (!list) return;
+  const items = historyItemsFor(input.value);
+  combo.items = items;
+  if (combo.activeIndex >= items.length) combo.activeIndex = items.length ? items.length - 1 : -1;
+  if (!combo.open && !keepOpen) { list.hidden = true; return; }
+  if (!items.length) {
+    list.innerHTML = `<div class="combo-empty">No recent playlists${String(input.value || "").trim() ? " match" : " yet"}</div>`;
+    list.hidden = !(combo.open || keepOpen);
+    input.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+    input.removeAttribute("aria-activedescendant");
     return;
   }
-  let html = `<div class="group-head">Playlist history <button type="button" class="hist-clear" id="hist-clear">Clear</button></div>`;
-  for (const h of state.fetchHistory) {
-    html += `<div class="hist-row"><button type="button" class="chan hist-chan" data-url="${escapeHtml(h.url)}"><span class="logo ph"></span><span class="chan-name">${escapeHtml(shortHost(h.url))}</span></button><button type="button" class="hist-rm" data-url="${escapeHtml(h.url)}" aria-label="Remove from history">×</button></div>`;
+  const prefix = list.id.replace(/-list$/, "");
+  let html = `<div class="combo-head"><span>Recent playlists</span><button type="button" class="combo-clear" data-combo-clear="1">Clear all</button></div>`;
+  items.forEach((h, i) => {
+    const active = i === combo.activeIndex;
+    html += `<div class="combo-row${active ? " active" : ""}">`
+      + `<button type="button" role="option" id="${comboOptionId(prefix, i)}" aria-selected="${active ? "true" : "false"}" class="combo-item" data-combo-index="${i}" tabindex="-1">`
+      + `<span class="combo-clock" aria-hidden="true">🕐</span>`
+      + `<span class="combo-text"><span class="combo-title">${escapeHtml(shortHost(h.url))}</span><span class="combo-sub">${escapeHtml(h.url)}</span></span>`
+      + `</button>`
+      + `<button type="button" class="combo-rm" data-combo-rm="${escapeHtml(h.url)}" aria-label="Remove ${escapeHtml(shortHost(h.url))} from recent" tabindex="-1">×</button>`
+      + `</div>`;
+  });
+  list.innerHTML = html;
+  list.hidden = !combo.open && !keepOpen;
+  input.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+  if (combo.activeIndex >= 0 && items.length) {
+    input.setAttribute("aria-activedescendant", comboOptionId(prefix, combo.activeIndex));
+  } else {
+    input.removeAttribute("aria-activedescendant");
   }
-  host.innerHTML = html;
+}
+
+function openHistoryCombo(combo) {
+  if (!state.fetchHistory.length) return;
+  combo.open = true;
+  combo.activeIndex = -1;
+  renderHistoryCombo(combo);
+}
+
+function closeHistoryCombo(combo) {
+  combo.open = false;
+  combo.activeIndex = -1;
+  if (combo.list) combo.list.hidden = true;
+  combo.input.setAttribute("aria-expanded", "false");
+  combo.input.removeAttribute("aria-activedescendant");
+}
+
+function closeAllHistoryCombos(except) {
+  for (const c of historyCombos) if (c !== except) closeHistoryCombo(c);
+}
+
+function pickHistoryItem(combo, index) {
+  const items = combo.items || historyItemsFor(combo.input.value);
+  const h = items[index];
+  if (!h) return;
+  combo.input.value = h.url;
+  closeHistoryCombo(combo);
+  if (combo.input === els.urlInput) {
+    loadFromUrl(h.url);
+  } else if (combo.input === els.search) {
+    // Search bar pick: fill the URL bar too (playlists are the
+    // things history holds) and fetch; channel text search stays
+    // a plain filter (typing filters the channel list live).
+    els.urlInput.value = h.url;
+    loadFromUrl(h.url);
+  }
+  combo.input.focus && combo.input.focus();
+}
+
+function wireHistoryCombo(input, list) {
+  if (!input || !list) return null;
+  const combo = { input, list, open: false, activeIndex: -1, items: [] };
+  historyCombos.push(combo);
+
+  input.addEventListener("focus", () => {
+    closeAllHistoryCombos(combo);
+    openHistoryCombo(combo);
+  });
+  input.addEventListener("click", () => {
+    if (!combo.open) openHistoryCombo(combo);
+  });
+  input.addEventListener("input", () => {
+    if (combo.open) { combo.activeIndex = -1; renderHistoryCombo(combo); }
+    // Channel search still filters live (existing listener); the
+    // dropdown above it just mirrors the same keystrokes.
+  });
+  input.addEventListener("blur", () => {
+    // Delay so a mousedown/click on a row registers first.
+    _historyCloseTimer = setTimeout(() => closeHistoryCombo(combo), 180);
+  });
+  input.addEventListener("keydown", (ev) => {
+    if (!combo.open) {
+      if (ev.key === "ArrowDown") { ev.preventDefault(); openHistoryCombo(combo); }
+      return;
+    }
+    const n = (combo.items || []).length;
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      combo.activeIndex = n ? Math.min(combo.activeIndex + 1, n - 1) : -1;
+      renderHistoryCombo(combo, true);
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      combo.activeIndex = n ? Math.max(combo.activeIndex - 1, -1) : -1;
+      renderHistoryCombo(combo, true);
+    } else if (ev.key === "Enter") {
+      if (combo.activeIndex >= 0) {
+        ev.preventDefault();
+        pickHistoryItem(combo, combo.activeIndex);
+      }
+      // otherwise let default behavior run (Fetch via button/Enter
+      // handler on the URL input; channel filter on the search input)
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeHistoryCombo(combo);
+    } else if ((ev.key === "Delete" || ev.key === "Backspace") && combo.activeIndex >= 0 && ev.key === "Delete") {
+      ev.preventDefault();
+      const h = (combo.items || [])[combo.activeIndex];
+      if (h) removeFetchHistory(h.url);
+    }
+  });
+
+  list.addEventListener("mousedown", (ev) => {
+    // mousedown fires before blur completes: cancel the blur-close.
+    if (_historyCloseTimer) { clearTimeout(_historyCloseTimer); _historyCloseTimer = null; }
+    const rm = ev.target.closest ? ev.target.closest("[data-combo-rm]") : null;
+    if (rm) {
+      ev.preventDefault();
+      removeFetchHistory(rm.getAttribute("data-combo-rm"));
+      input.focus && input.focus();
+      return;
+    }
+    if (ev.target.closest && ev.target.closest("[data-combo-clear]")) {
+      ev.preventDefault();
+      clearFetchHistory();
+      input.focus && input.focus();
+      return;
+    }
+    const item = ev.target.closest ? ev.target.closest("[data-combo-index]") : null;
+    if (item) {
+      ev.preventDefault();
+      pickHistoryItem(combo, Number(item.getAttribute("data-combo-index")));
+    }
+  });
+  list.addEventListener("mouseover", (ev) => {
+    const item = ev.target.closest ? ev.target.closest("[data-combo-index]") : null;
+    if (!item) return;
+    const idx = Number(item.getAttribute("data-combo-index"));
+    if (idx !== combo.activeIndex) { combo.activeIndex = idx; renderHistoryCombo(combo, true); }
+  });
+  return combo;
+}
+
+function renderFetchHistory() {
+  // Back-compat shim: the sidebar block is gone; history now lives
+  // in the search/URL dropdowns. Kept so older call sites stay valid.
+  renderHistoryDropdowns();
 }
 
 function keyOf(entry) {
@@ -776,33 +959,6 @@ function renderGroups() {
   const groups = [...new Set(state.entries.filter((e) => !state.hiddenGroups.has(e.group || "Ungrouped")).map((e) => e.group || "Ungrouped"))].sort();
   const cur = state.filterGroup;
   els.groupFilter.innerHTML = `<option value="">All groups</option>` + groups.map((g) => `<option value="${escapeHtml(g)}"${g === cur ? " selected" : ""}>${escapeHtml(g)}</option>`).join("") + `<option value="__fav__"${cur === "__fav__" ? " selected" : ""}>★ Favorites</option>`;
-}
-
-function renderRecent() {
-  if (!els.recent) return;
-  const all = state.recent
-    .map((url) => state.entries.find((e) => e.url === url))
-    .filter(Boolean);
-  // Dedupe by entry (same URL listed twice in a playlist).
-  const seen = new Set();
-  const deduped = all.filter((e) => { if (seen.has(e)) return false; seen.add(e); return true; });
-  if (!deduped.length) { els.recent.innerHTML = ""; return; }
-  const expanded = state.recentExpanded;
-  const shown = expanded ? deduped.slice(0, RECENT_EXPANDED) : deduped.slice(0, RECENT_COLLAPSED);
-  const hiddenRest = deduped.length - shown.length;
-  let html = `<div class="group-head">Recent</div>`;
-  const indexOf = new Map(state.entries.map((e, i) => [e, i]));
-  for (const e of shown) {
-    const idx = indexOf.get(e);
-    const logo = state.showLogos ? logoHtml(e) : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
-    html += `<button class="chan recent-chan" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span></button>`;
-  }
-  if (hiddenRest > 0) {
-    html += `<button type="button" class="recent-more" id="recent-more" aria-expanded="false">More… (${hiddenRest} more)</button>`;
-  } else if (expanded && deduped.length > RECENT_COLLAPSED) {
-    html += `<button type="button" class="recent-more" id="recent-more" aria-expanded="true">Show less</button>`;
-  }
-  els.recent.innerHTML = html;
 }
 
 function renderNow() {
@@ -977,7 +1133,6 @@ function renderMorePanel() {
   html += `<div class="more-actions">`;
   if (_installPrompt) html += `<button type="button" id="more-install">Install app</button>`;
   if (hiddenN > 0) html += `<button type="button" id="more-unhide">Show hidden (${hiddenN})</button>`;
-  if (state.recent.length) html += `<button type="button" id="more-clear-recent">Clear recent</button>`;
   if (state.favorites.size) html += `<button type="button" id="more-clear-favs">Clear favorites</button>`;
   html += `</div>`;
   html += `<p class="more-note">Hidden channels stay hidden on this device until you show them again. Nothing is uploaded.</p>`;
@@ -1204,9 +1359,7 @@ function play(entry, idx, urlOverride) {
   if (isDashUrl(url, entry) || (entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || ""))) {
     playDash(entry, url);
     els.stage.classList.add("playing");
-    pushRecent(entry);
     renderList();
-    renderRecent();
     renderNow();
     return;
     }
@@ -1358,9 +1511,7 @@ function play(entry, idx, urlOverride) {
     attemptPlay();
   }
   els.stage.classList.add("playing");
-  pushRecent(entry);
   renderList();
-  renderRecent();
   renderNow();
   if (state.moreOpen) renderMorePanel();
 }
@@ -1487,11 +1638,6 @@ function stopPlayback() {
   stopWatchdog();
   releaseWakeLock();
   try { els.video.pause(); } catch (e) { /* pause during teardown */ }
-}
-
-function pushRecent(entry) {
-  state.recent = [keyOf(entry), ...state.recent.filter((u) => u !== keyOf(entry))].slice(0, RECENT_EXPANDED);
-  saveRecent();
 }
 
 function playIndex(idx, userInitiated) {
@@ -1695,7 +1841,6 @@ function loadEntries(entries, label) {
   if (state.sidebarOverlayOpen) setSidebarOverlay(false);
   renderGroups();
   renderList();
-  renderRecent();
   renderNow();
   stopPlayback();
   els.video.removeAttribute("src");
@@ -1817,18 +1962,8 @@ function handleChanClick(ev) {
 }
 
 els.list.addEventListener("click", handleChanClick);
-// Recent strip renders the same .chan buttons; wire it too (it was dead).
-// Its More…/Show less toggle is intercepted first.
-if (els.recent) els.recent.addEventListener("click", (ev) => {
-  if (ev.target && ev.target.id === "recent-more") {
-    state.recentExpanded = !state.recentExpanded;
-    renderRecent();
-    return;
-  }
-  handleChanClick(ev);
-});
 
-// Logo failures anywhere (list, recent, now) swap to initials.
+// Logo failures anywhere (list, now) swap to initials.
 document.addEventListener("error", (ev) => {
   const t = ev.target;
   if (t && t.tagName === "IMG" && t.hasAttribute("data-logo-fallback")) onLogoError(t);
@@ -1846,7 +1981,6 @@ function hideCurrentChannel() {
   setStatus(`Hidden “${e.name}” — use More options to show hidden channels again`);
   renderGroups();
   renderList();
-  renderRecent();
   renderMorePanel();
   if (state.entries.length > 1) step(1, { skipHidden: true });
   else { stopPlayback(); renderNow(); }
@@ -1861,7 +1995,6 @@ function hideCurrentGroup() {
   if (state.filterGroup === e.group) { state.filterGroup = ""; }
   renderGroups();
   renderList();
-  renderRecent();
   renderMorePanel();
   if (state.entries.some((x) => !isHiddenEntry(x))) step(1, { skipHidden: true });
   else { stopPlayback(); renderNow(); }
@@ -1874,7 +2007,6 @@ function unhideAll() {
   setStatus("All channels shown again");
   renderGroups();
   renderList();
-  renderRecent();
   renderMorePanel();
 }
 
@@ -1957,7 +2089,7 @@ if (els.morePanel) {
     else if (id === "more-logos") {
       state.showLogos = !state.showLogos;
       storageSet("m3u-show-logos", state.showLogos ? "1" : "0");
-      renderList(); renderRecent(); renderMorePanel();
+      renderList(); renderMorePanel();
       setStatus(state.showLogos ? "Channel logos on" : "Channel logos off");
     } else if (id === "more-shuffle") { els.shuffleBtn && els.shuffleBtn.click(); renderMorePanel(); }
     else if (id === "more-autoskip") { els.autoskipBtn && els.autoskipBtn.click(); renderMorePanel(); }
@@ -1981,10 +2113,7 @@ if (els.morePanel) {
       } else setStatus("Install is not available here — use your browser menu → Install app");
     }
     else if (id === "more-unhide") unhideAll();
-    else if (id === "more-clear-recent") {
-      state.recent = []; state.recentExpanded = false; saveRecent(); renderRecent(); renderMorePanel();
-      setStatus("Recent cleared");
-    } else if (id === "more-clear-favs") {
+    else if (id === "more-clear-favs") {
       if (window.confirm("Clear all favorites on this device?")) {
         state.favorites.clear(); saveFavs(); renderList(); renderNow(); renderMorePanel();
         setStatus("Favorites cleared");
@@ -2005,7 +2134,12 @@ if (els.morePanel) {
   });
 }
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && state.moreOpen) setMoreOpen(false);
+  // Escape closes the innermost open layer first: history dropdown,
+  // then More panel. (Mobile drawer Escape is handled separately.)
+  if (ev.key !== "Escape") return;
+  const openCombo = historyCombos.find((c) => c.open);
+  if (openCombo) { closeHistoryCombo(openCombo); return; }
+  if (state.moreOpen) setMoreOpen(false);
 });
 
 els.search.addEventListener("input", () => {
@@ -2064,7 +2198,9 @@ el("load-url").addEventListener("click", () => {
   if (u) loadFromUrl(u);
 });
 els.urlInput.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") el("load-url").click();
+  // Enter fetches unless a history suggestion is actively highlighted
+  // (the combobox handler above already preventDefaulted + picked).
+  if (ev.key === "Enter" && !ev.defaultPrevented) el("load-url").click();
 });
 
 el("paste-btn").addEventListener("click", async () => {
@@ -2255,18 +2391,14 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("pagehide", () => { releaseWakeLock(); });
 
-if (els.fetchHistoryEl) {
-  els.fetchHistoryEl.addEventListener("click", (ev) => {
-    if (ev.target.id === "hist-clear") { clearFetchHistory(); return; }
-    const rm = ev.target.closest(".hist-rm");
-    if (rm) { removeFetchHistory(rm.dataset.url); return; }
-    const pick = ev.target.closest(".hist-chan");
-    if (pick) {
-      els.urlInput.value = pick.dataset.url;
-      loadFromUrl(pick.dataset.url);
-    }
-  });
-}
+// History dropdowns on both bars (search channels + playlist URL).
+wireHistoryCombo(els.search, els.searchHistoryList);
+wireHistoryCombo(els.urlInput, els.urlHistoryList);
+document.addEventListener("pointerdown", (ev) => {
+  const t = ev.target;
+  if (t && t.closest && (t.closest(".combo-wrap") || t.closest(".hist-rm-mirror"))) return;
+  closeAllHistoryCombos();
+}, true);
 
 // ---------- Polish: gestures, help, install ----------
 
