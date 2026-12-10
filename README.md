@@ -34,7 +34,7 @@ Or just open `index.html` directly — file loading and drag & drop work from `f
 
 - **Mixed content / CORS:** an `https://` page cannot load `http://` streams directly (Chrome auto-upgrades domain URLs but hard-blocks IP-literal hosts, and never upgrades `fetch()`). The player tries direct playback first, then automatically retries through keyless public proxies (`proxy.cors.dev` → `allorigins.dev/raw`, toggleable with the **Proxy** button, on by default) — including HLS segment requests and DASH segment requests, not just the manifest. Proxied streams pass through that operator — fine for public streams, never for private/credentialed URLs, and the player says so on screen when proxying. Streams that need a custom `User-Agent`/`Referer` (`#EXTVLCOPT`) cannot be proxied in a browser and will likely fail; they are played direct-only with a warning. The playlist itself always loads when opened as a file.
 - **Libraries:** hls.js 1.7.5 and dash.js 5.3.0, both pinned on jsDelivr (no `latest`).
-- **Note:** some channels may not work in a browser.
+- **Note:** some channels may not work in a browser. If a channel didn't work, it might be a limitation of this web player or a broken channel.
 - **Privacy:** playlists and favorites stay in `localStorage` on this device. No analytics, no account.
 - **Installable:** manifest + service worker (stale-while-revalidate shell, like CalculaHTML). Bump `CACHE_NAME` in `sw.js` when shell files change.
 

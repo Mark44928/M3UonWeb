@@ -381,10 +381,11 @@ check("gesture continuous volume on move", src.includes("applyVolume(startVol - 
 check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
 check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
 check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
-check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"'));
-check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"'));
-check("browser channel note shown", src.includes("some channels may not work in a browser") && shellSrc.includes("some channels may not work in a browser"));
-check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"'));
+check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"'));
+check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"'));
+check("browser channel note shown", src.includes("some channels may not work in a browser. If a channel didn't work, it might be a limitation of this web player or a broken channel.") && shellSrc.includes("limitation of this web player or a broken channel"));
+check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"'));
+check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
