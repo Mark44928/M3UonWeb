@@ -686,11 +686,12 @@ function renderList() {
   }
   const indexOf = new Map(state.entries.map((e, i) => [e, i]));
   // While searching/filtering, every group with matches is forced
-  // open (collapsed state applies to the unfiltered browse view);
-  // the playing channel's group is always open too.
+  // open (collapsed state applies to the unfiltered browse view).
+  // The playing channel's category collapses like any other: its
+  // header keeps the ▶ marker, and playing from it re-opens it via
+  // the scroll-into-view path in playIndex.
   const filtering = !!(state.filterText.trim() || state.filterGroup || state._favOnly);
-  const currentGroup = state.current >= 0 && state.entries[state.current] ? (state.entries[state.current].group || "Ungrouped") : "";
-  const isCollapsedNow = (g) => !filtering && g !== currentGroup && state.collapsedGroups.has(g);
+  const isCollapsedNow = (g) => !filtering && state.collapsedGroups.has(g);
   const allCollapsed = groups.length > 1 && groups.every(([g]) => isCollapsedNow(g));
   let html = "";
   if (groups.length > 1) {
@@ -1414,6 +1415,13 @@ function playIndex(idx, userInitiated) {
   // only dead channels loops forever. Only a user pick (or actual
   // playback progress, see the watchdog) resets it.
   if (userInitiated) state._skipChain = 0;
+  // Playing a channel from inside a collapsed category re-opens
+  // that category (and only that one) so its row is reachable.
+  const g = e.group || "Ungrouped";
+  if (state.collapsedGroups.has(g)) {
+    state.collapsedGroups.delete(g);
+    saveCollapsedGroups();
+  }
   play(e, idx);
   if (isOldTvTheme()) {
     tvStaticBurst(650);

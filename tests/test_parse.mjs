@@ -299,7 +299,7 @@ check("group header is a disclosure button", src.includes('class="group-head gro
 check("group chevron + count + now marker", src.includes("group-chev") && src.includes("group-n") && src.includes("group-now"));
 check("collapsed groups omit rows", src.includes("if (!collapsed) {") && src.includes('class="group-body"'));
 check("filtering forces groups open", src.includes("const filtering = !!(") && src.includes("state.filterText.trim() || state.filterGroup || state._favOnly"));
-check("playing group forced open", src.includes("const isCollapsedNow = (g) => !filtering && g !== currentGroup"));
+check("playing group can collapse; play re-opens it", src.includes("const isCollapsedNow = (g) => !filtering && state.collapsedGroups.has(g);") && src.includes('if (state.collapsedGroups.has(g)) {\n    state.collapsedGroups.delete(g);') && !src.includes("g !== currentGroup"));
 check("toggle wired in click delegation", src.includes('ev.target.closest(".group-toggle")') && src.includes('toggleGroup(gh.getAttribute("data-group")'));
 check("expand/collapse all wired", src.includes('id="groups-toggle-all"') && src.includes("Expand all") && src.includes("Collapse all"));
 check("group CSS disclosure", cssSrc.includes(".group-head{") && cssSrc.includes(".group-chev{") && cssSrc.includes(".groups-tools{"));
@@ -330,7 +330,8 @@ check("pip error copy per name", src.includes('name === "NotAllowedError"') && s
 check("pip resyncs on emptied/playing", src.includes('addEventListener("emptied", syncPipButton)') && src.includes('addEventListener("playing", syncPipButton)'));
 check("sw cache bumped v14+", /"m3uonweb-v\d\d+"/.test(swSrc));
 check("channel search has clear button, no history", shellSrc.includes('id="search-clear"') && src.includes("els.searchClear") && !src.includes("searchHistoryList"));
-check("sw cache bumped v15", swSrc.includes('"m3uonweb-v15"'));
+check("sw cache bumped v15+", /"m3uonweb-v\d\d+"/.test(swSrc));
+check("sw cache bumped v16", swSrc.includes('"m3uonweb-v16"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
