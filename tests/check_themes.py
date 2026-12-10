@@ -28,9 +28,8 @@ def main() -> int:
         print(f"theme drift: css={sorted(css_themes)} html={sorted(options)} js={sorted(js_themes)}")
         return 1
 
-    LABELS = {"oldtv": "Old TV"}
     for theme in sorted(css_themes):
-        label = LABELS.get(theme, theme.capitalize())
+        label = theme.capitalize()
         if label not in readme:
             print(f"README is missing the theme label: {label}")
             return 1

@@ -235,7 +235,7 @@ check("status auto-clear transient only", src.includes("let _statusTimer") && sr
 check("volume persisted + slider", src.includes('storageGet("m3u-volume"') && src.includes('id="more-volume"') && src.includes("function applyVolume(v)"));
 check("gestures toggle persisted", src.includes('storageGet("m3u-gestures"') && src.includes('id="more-gestures"'));
 check("swipe channel change on video only", src.includes("initVideoGestures") && src.includes('ev.target !== v') && src.includes("step(dx < 0 ? 1 : -1)"));
-check("swipe volume + doubletap", src.includes("applyVolume(cur + (dy < 0 ? 0.1 : -0.1))") && src.includes("now - lastTapAt < 350"));
+check("swipe volume continuous + tap/long-press", src.includes("applyVolume(startVol - dy / 220)") && src.includes("function toggleZoomFit()") && src.includes("wasLong") && src.includes("pointers.size > 1"));
 check("keyboard help + extra keys", src.includes("setHelpOpen") && src.includes('ev.key === "m"') && src.includes('ev.key === "f"') && src.includes('ev.key === "p"') && src.includes('ev.key === "?"'));
 check("install prompt captured", src.includes('window.addEventListener("beforeinstallprompt"') && src.includes("_installPrompt.prompt()"));
 check("no-results empty state", src.includes('id="clear-filters"') && src.includes("No channels match your search"));
@@ -305,13 +305,8 @@ check("expand/collapse all wired", src.includes('id="groups-toggle-all"') && src
 check("group CSS disclosure", cssSrc.includes(".group-head{") && cssSrc.includes(".group-chev{") && cssSrc.includes(".groups-tools{"));
 check("sw cache bumped v12+", /"m3uonweb-v\d\d+"/.test(swSrc));
 
-// ---- Old TV theme ----
-check("oldtv in theme list + shell", src.includes('"oldtv"') && shellSrc.includes('<option value="oldtv">Old TV</option>'));
-check("oldtv static + OSD elements", shellSrc.includes('id="tv-static"') && shellSrc.includes('id="tv-osd"') && shellSrc.includes('class="tv-roll"'));
-check("oldtv CSS layers", cssSrc.includes('[data-theme="oldtv"]') && cssSrc.includes("#tv-static") && cssSrc.includes("tv-static-jump") && cssSrc.includes("repeating-linear-gradient"));
-check("oldtv tuning OSD text", src.includes("TUNING…") && src.includes('"CH "') && src.includes("padStart(2, \"0\")"));
-check("oldtv boot + zap bursts", src.includes("function tvBootSequence()") && src.includes("tvStaticBurst(650)") && src.includes("tvStaticBurst(1400)"));
-check("oldtv reduced-motion safe", cssSrc.includes("@media(prefers-reduced-motion:reduce)") && cssSrc.includes('[data-theme="oldtv"] #tv-static.on{animation:none}'));
+// ---- Old TV theme removed (CRT fight ended; themes are back to five) ----
+check("oldtv fully removed", !src.includes("oldtv") && !cssSrc.includes("oldtv") && !shellSrc.includes("oldtv") && !src.includes("tvStaticBurst"));
 check("sw cache bumped v13+", /"m3uonweb-v\d\d+"/.test(swSrc));
 
 // ---- Default-collapsed categories, search recents, PiP hardening ----
@@ -353,18 +348,13 @@ check("proxy restored synced at boot", src.includes('storageGet("m3u-proxy", "1"
 check("pre-paint restore script", shellSrc.includes('localStorage.getItem("m3u-theme")') && shellSrc.includes('localStorage.getItem("m3u-view")') && shellSrc.includes('localStorage.getItem("m3u-sidebar")') && shellSrc.indexOf('localStorage.getItem("m3u-theme")') < shellSrc.indexOf("<style>"));
 check("boot applies all persisted options", src.includes("applyViewMode(state.viewMode);") && src.includes("applyVolume(state.volume);") && src.includes("applySidebarHidden(state.sidebarHidden, { silent: true });") && src.includes("applyTheme(storageGet(\"m3u-theme\""));
 check("sw cache bumped v18+", /"m3uonweb-v\d\d+"/.test(swSrc));
-// ---- Session restore (last playlist/channel/mute) + CRT fullscreen ----
+// ---- Session restore (last playlist/channel/mute) + stage fullscreen ----
 check("last playlist saved on fetch", src.includes('storageSet("m3u-last-playlist", clean)') && src.includes("saveLastPlaylist(url);"));
 check("last channel saved on play", src.includes('storageSet("m3u-last-channel"') && src.includes("function saveLastChannel(entry)") && src.includes("if (!urlOverride) saveLastChannel(entry);"));
 check("boot restores last playlist + channel", src.includes("function restoreLastPlaylist()") && src.includes("loadFromUrl(last);") && src.includes("resumeLastChannel: true") && src.includes("opts && opts.resumeLastChannel"));
 check("muted persisted + honored", src.includes('storageGet("m3u-muted", "0")') && src.includes("function persistMutedPref()") && src.includes("els.video.muted = state.muted;") && src.includes("!state.muted"));
-check("CRT fullscreen CSS", cssSrc.includes("#stage:fullscreen") && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::before') && cssSrc.includes('[data-theme="oldtv"] #stage:fullscreen::after'));
+check("stage fullscreen CSS", cssSrc.includes("#stage:fullscreen") && cssSrc.includes("#stage:fullscreen video"));
 check("fullscreen targets stage subtree", src.includes("const root = els.stage || document.documentElement;") && src.includes("requestStageFullscreen()"));
-// Video-only fullscreen: Android hands off to a hardware overlay
-// outside the compositor — no CSS paints there. Honest fallback:
-// stage-fullscreen request path + status hint naming the limit,
-// best-effort filter/backdrop only (no fake pseudo overlays).
-check("CRT video-only fullscreen honest fallback", cssSrc.includes('[data-theme="oldtv"] video:fullscreen{filter:') && cssSrc.includes("video.tv-static-mirror{filter:") && !cssSrc.includes("video:fullscreen::before") && src.includes("function isVideoOnlyFullscreen()") && src.includes("document.fullscreenElement === els.video") && src.includes("function syncFullscreenCrt()") && src.includes("function requestStageFullscreen()") && src.includes("this fullscreen is video-only (no CRT overlays possible)"));
 check("sw cache bumped v19+", /"m3uonweb-v\d\d+"/.test(swSrc));
 check("sw cache bumped v20+", /"m3uonweb-v\d\d+"/.test(swSrc));
 check("sw cache bumped v21+", /"m3uonweb-v\d\d+"/.test(swSrc));
@@ -373,7 +363,14 @@ check("external intent builder", src.includes("function externalPlayerIntent(url
 check("external intent rejects non-http", src.includes('if (u.protocol !== "http:" && u.protocol !== "https:") return null;'));
 check("external button synced + More action", src.includes("function syncExternalBtn(entry)") && shellSrc.includes('id="external-btn"') && src.includes('id="more-external"') && src.includes("openExternalPlayer()"));
 check("external handoff is tap-driven", src.includes("a.click();") && src.includes("Opening in your video player"));
-check("sw cache bumped v22", swSrc.includes('"m3uonweb-v22"'));
+check("sw cache bumped v22+", /"m3uonweb-v\d\d+"/.test(swSrc));
+// ---- Gesture layer (pinch-safe multi-pointer, volume, PiP key) ----
+check("gesture multi-pointer cancel", src.includes("pointers.size > 1") && src.includes("wasMulti") && src.includes("pointers.set(ev.pointerId"));
+check("gesture continuous volume on move", src.includes("applyVolume(startVol - dy / 220)") && src.includes('addEventListener("pointermove"'));
+check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
+check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
+check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
+check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"'));
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

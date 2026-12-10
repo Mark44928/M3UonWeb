@@ -17,7 +17,7 @@ Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `
 - Android-friendly: Media Session (notification + headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted-autoplay fallback with tap-to-unmute, swipe gestures (channel/volume/double-tap), hideable sidebar (rail on desktop, drawer/sheet on phones and tablets)
 - Prev / next / shuffle, keyboard: `Space` play-pause, `←`/`→` step, `M` mute, `F` fullscreen, `P` PiP, `Ctrl/Cmd+B` sidebar, `?` help
 - **Everything persists across restarts**: theme, view (grid/list), sort, sidebar, logos, gestures, proxy, auto-skip, shuffle, volume/mute, favorites, hidden/collapsed groups, playlist history — and the last fetched playlist reloads automatically, resuming its last channel
-- Six themes — Default, Greenit, Bluney, Yellen, Mono, Old TV (persisted; guarded by a drift test like CalculaHTML). **Old TV** dresses the player as a CRT set: green-phosphor palette, scanlines/RGB mask/vignette on the video, animated static with a `TUNING… CH nn` on-screen display when you switch the theme on or change channel.
+- Five themes — Default, Greenit, Bluney, Yellen, Mono (persisted; guarded by a drift test like CalculaHTML)
 - Export the loaded playlist back to `.m3u`
 - Sample button loads two public single-rendition test streams so you can try it instantly
 

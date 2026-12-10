@@ -49,7 +49,7 @@ played entirely on the user's device.
    ```
 
 5. Smoke-test in a browser: load the Sample playlist, zap channels,
-   switch quality/audio in More, try Old TV + fullscreen (F), hide the
+   switch quality/audio in More, try fullscreen (F), hide the
    sidebar (Ctrl+B), restart and confirm your settings — and the last
    playlist/channel — are still there.
 

@@ -14,7 +14,7 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 
 - Edit `css/styles.css` / `js/app.js`, then `make sync` (scopes the app script block by its `"use strict"` head; the pre-paint restore script in `<head>` is hand-written and must survive sync).
 - No comments unless the why is not obvious from the code; match existing style (dense one-liners, no emojis in code except existing UI glyphs).
-- Themes are CSS custom properties under `[data-theme="..."]` in `css/styles.css` + an `<option>` in `index.html`. `tests/check_themes.py` guards CSS/HTML/JS/README agreement (`oldtv` → label "Old TV").
+- Themes are CSS custom properties under `[data-theme="..."]` in `css/styles.css` + an `<option>` in `index.html`. `tests/check_themes.py` guards CSS/HTML/JS/README agreement.
 - Pure logic (parser, export, proxy helpers, logo helpers) lives above the `// ---------- state ----------` marker in `js/app.js`; `tests/test_parse.mjs` extracts and exercises it headlessly. Keep new pure helpers above the marker or the tests silently stop covering them.
 - Playback invariants: direct first, then proxy walk (cors.dev → allorigins raw); HLS segments rewrite through a custom loader, DASH segments through `addRequestInterceptor` registered **before** `initialize()`. Every async callback is generation-guarded (`state._gen`). `failCurrent` is idempotent per generation. Quality pin is `manualLevel`, never `currentLevel`.
 - Persistence: every toggle/option round-trips through `m3u-*` localStorage keys and syncs its visible control on boot (`syncShuffleBtn`, `syncAutoskipBtn`, proxy sync block). Theme/view/sidebar also restore pre-paint from the `<head>` script. New settings need read-at-boot + write-on-change + boot sync, or they reset to defaults.
@@ -31,4 +31,4 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 
 - `make check` — `node --check` (app + SW), manifest JSON, inline CSS/JS sync assertions, `tests/check_themes.py`, `node tests/test_parse.mjs` (240+ assertions).
 - `make sync-size` / `make sync-js` — re-inline `css/styles.css` / `js/app.js` into `index.html`.
-- Manual smoke test in browser: load the Sample playlist, zap a few channels, toggle Old TV + fullscreen (F), open More and switch quality/audio, hide/show sidebar (Ctrl+B), restart and confirm settings + last playlist/channel resume.
+- Manual smoke test in browser: load the Sample playlist, zap a few channels, press F for fullscreen, open More and switch quality/audio, hide/show sidebar (Ctrl+B), restart and confirm settings + last playlist/channel resume.

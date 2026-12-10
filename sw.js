@@ -1,6 +1,6 @@
 // Bump when the shell files below change, so clients pick up the new version
 // instead of serving a stale cache forever.
-const CACHE_NAME = "m3uonweb-v22";
+const CACHE_NAME = "m3uonweb-v23";
 const SHELL = [
   "./",
   "./?source=pwa",

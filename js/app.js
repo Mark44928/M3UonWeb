@@ -1501,10 +1501,6 @@ function playIndex(idx, userInitiated) {
     saveCollapsedGroups();
   }
   play(e, idx);
-  if (isOldTvTheme()) {
-    tvStaticBurst(650);
-    tvTuneOsd(e.name);
-  }
   // Keyboard/gesture zaps keep the playing row in view without
   // fighting a manual scroll (only when the row is off-screen).
   if (!state.sidebarHidden && els.list) {
@@ -1988,8 +1984,21 @@ function applyVolume(v) {
   if (!isFinite(vol)) return;
   state.volume = vol;
   els.video.volume = vol;
-  if (vol > 0) els.video.muted = false;
+  if (vol > 0) {
+    // Volume implies audible: clear both element mute and the saved
+    // mute preference so restart does not resurrect silence.
+    els.video.muted = false;
+    if (state.muted) { state.muted = false; persistMutedPref(); }
+  }
   storageSet("m3u-volume", String(vol));
+  const slider = document.getElementById("more-volume");
+  if (slider && document.activeElement !== slider) slider.value = String(Math.round(vol * 100));
+}
+
+function adjustVolume(delta) {
+  const cur = isFinite(els.video.volume) ? els.video.volume : (isFinite(state.volume) ? state.volume : 0.7);
+  applyVolume(cur + delta);
+  setStatus("Volume " + Math.round(els.video.volume * 100) + "%");
 }
 
 function applyViewMode(mode) {
@@ -2209,6 +2218,8 @@ document.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     if (els.video.paused) attemptPlay(); else els.video.pause();
   }
+  else if (ev.key === "ArrowUp") { ev.preventDefault(); adjustVolume(0.05); }
+  else if (ev.key === "ArrowDown") { ev.preventDefault(); adjustVolume(-0.05); }
   else if (ev.key === "m" || ev.key === "M") {
     state.muted = !state.muted;
     els.video.muted = state.muted;
@@ -2263,55 +2274,13 @@ https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
-const THEMES = ["default", "greenit", "bluney", "yellen", "mono", "oldtv"];
-let _tvStaticTimer = null;
-let _tvOsdTimer = null;
-let _tvBootedForTheme = false;
-
-function isOldTvTheme() {
-  return document.documentElement.getAttribute("data-theme") === "oldtv";
-}
-
-function isVideoOnlyFullscreen() {
-  // True when the <video> itself is the fullscreen element (native
-  // controls path): stage siblings/pseudos are outside the top
-  // layer and cannot paint. The video's own pseudos mirror them.
-  return document.fullscreenElement === els.video;
-}
-
-function tvStaticBurst(durationMs) {
-  if (!isOldTvTheme()) return;
-  const elx = document.getElementById("tv-static");
-  const mirror = isVideoOnlyFullscreen();
-  if (elx) elx.classList.add("on");
-  if (mirror && els.video) els.video.classList.add("tv-static-mirror");
-  if (_tvStaticTimer) clearTimeout(_tvStaticTimer);
-  _tvStaticTimer = setTimeout(() => {
-    if (elx) elx.classList.remove("on");
-    if (els.video) els.video.classList.remove("tv-static-mirror");
-  }, Math.max(300, durationMs || 900));
-}
-
-function syncFullscreenCrt() {
-  // Keep CRT state coherent across fullscreen transitions. Stage
-  // fullscreen renders the whole subtree (CSS handles it). Video-
-  // only fullscreen on Android hands off to a hardware overlay
-  // outside the compositor: no CSS filter/pseudo paints there, so
-  // only the filter class (desktop engines) applies. Never claim
-  // effects we cannot paint — the fullscreenchange handler tells
-  // the user to use stage fullscreen (F key / More) for full CRT.
-  const st = document.getElementById("tv-static");
-  if (!isOldTvTheme()) return;
-  const mirror = isVideoOnlyFullscreen();
-  if (els.video) els.video.classList.toggle("tv-static-mirror", mirror && !!(st && st.classList.contains("on")));
-}
+const THEMES = ["default", "greenit", "bluney", "yellen", "mono"];
 
 function requestStageFullscreen() {
-  // The ONLY path where CRT overlays can paint: fullscreen the
-  // stage wrapper (video + static + OSD subtree), never the bare
-  // video. Falls back to video webkit fullscreen (iPhone Safari,
-  // which cannot fullscreen arbitrary elements) where effects are
-  // impossible and the hint says so.
+  // Fullscreen the stage wrapper (never the bare video): the whole
+  // subtree renders, so gestures/controls keep working. Falls back
+  // to video webkit fullscreen (iPhone Safari, which cannot
+  // fullscreen arbitrary elements).
   const root = els.stage || document.documentElement;
   const req = root.requestFullscreen || root.webkitRequestFullscreen;
   if (req) {
@@ -2323,53 +2292,12 @@ function requestStageFullscreen() {
   return false;
 }
 
-function tvTuneOsd(label) {
-  const osd = document.getElementById("tv-osd");
-  if (!osd || !isOldTvTheme()) return;
-  const idx = state.current >= 0 ? state.current + 1 : 0;
-  const num = idx ? "CH " + String(idx).padStart(2, "0") : "CH --";
-  osd.innerHTML = `<span class="osd-line">TUNING… ${escapeHtml(num)}</span>` + (label ? `<span class="osd-sub">${escapeHtml(label)}</span>` : "");
-  osd.classList.add("on");
-  if (_tvOsdTimer) clearTimeout(_tvOsdTimer);
-  _tvOsdTimer = setTimeout(() => { osd.classList.remove("on"); }, 1600);
-}
-
-function tvBootSequence() {
-  if (!isOldTvTheme()) return;
-  const e = state.entries[state.current];
-  tvStaticBurst(1400);
-  tvTuneOsd(e ? e.name : "NO SIGNAL");
-  // Slow rolling refresh band while the tube "warms up".
-  document.documentElement.classList.add("tv-rolling");
-}
-
 function applyTheme(name) {
   const theme = THEMES.includes(name) ? name : "default";
-  const wasOldTv = isOldTvTheme();
   if (theme === "default") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
   if (els.themeSel) els.themeSel.value = theme;
   storageSet("m3u-theme", theme);
-  if (theme === "oldtv" && !wasOldTv) {
-    if (!_tvBootedForTheme) {
-      _tvBootedForTheme = true;
-      tvBootSequence();
-    } else {
-      tvStaticBurst(700);
-      const e = state.entries[state.current];
-      tvTuneOsd(e ? e.name : "");
-    }
-  } else if (theme !== "oldtv") {
-    _tvBootedForTheme = false;
-    const st = document.getElementById("tv-static");
-    const osd = document.getElementById("tv-osd");
-    if (st) st.classList.remove("on");
-    if (osd) osd.classList.remove("on");
-    if (els.video) els.video.classList.remove("tv-static-mirror");
-    document.documentElement.classList.remove("tv-rolling");
-    if (_tvStaticTimer) { clearTimeout(_tvStaticTimer); _tvStaticTimer = null; }
-    if (_tvOsdTimer) { clearTimeout(_tvOsdTimer); _tvOsdTimer = null; }
-  }
 }
 if (els.themeSel) els.themeSel.addEventListener("change", () => applyTheme(els.themeSel.value));
 applyTheme(storageGet("m3u-theme", "default"));
@@ -2526,8 +2454,8 @@ function setHelpOpen(open) {
   if (els.helpPanel) {
     els.helpPanel.hidden = !open;
     if (open) els.helpPanel.innerHTML = `<div class="more-head"><strong>Keyboard &amp; gestures</strong><button type="button" class="hist-rm" id="help-close" aria-label="Close help">×</button></div>`
-      + `<p class="more-note">Space play/pause · ←/→ previous/next channel · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
-      + `<p class="more-note">On the video: swipe left/right changes channel, swipe up/down changes volume, double-tap toggles play, swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Gestures can be turned off in More options.</p>`;
+      + `<p class="more-note">Space play/pause · ←/→ previous/next channel · ↑/↓ volume · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
+      + `<p class="more-note">On the video: tap play/pause, swipe left/right changes channel, swipe up/down volume, long-press zooms to fill. Swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Gestures can be turned off in More options.</p>`;
   }
 }
 if (els.helpPanel) els.helpPanel.addEventListener("click", (ev) => {
@@ -2544,74 +2472,124 @@ function toggleFullscreenSafe() {
   if (!requestStageFullscreen()) setStatus("Fullscreen is not available here");
 }
 
-// CRT in fullscreen (Old TV): stage fullscreen renders the whole
-// subtree (CSS handles it). Video-only fullscreen (native controls
-// button) on Android hands off to a hardware overlay outside the
-// compositor — no CSS paints there. Mirror what little we can and
-// say so honestly instead of silently losing the effect.
-document.addEventListener("fullscreenchange", () => {
-  syncFullscreenCrt();
-  if (!isOldTvTheme()) return;
-  if (isVideoOnlyFullscreen()) {
-    setStatus("Old TV: this fullscreen is video-only (no CRT overlays possible) — exit and press F for stage fullscreen with full CRT");
-    tvStaticBurst(650);
-  }
-});
-document.addEventListener("webkitfullscreenchange", () => syncFullscreenCrt());
+
 
 function togglePipSafe() {
-  if (els.pipBtn) els.pipBtn.click();
+  // Direct call in the keydown handler: programmatic button.click()
+  // does not reliably carry transient activation to
+  // requestPictureInPicture on Android Chrome.
+  if (document.pictureInPictureElement) {
+    const p = document.exitPictureInPicture();
+    if (p && p.catch) p.catch(() => {});
+    syncPipButton();
+    return;
+  }
+  if (!pipSupported() || !pipReady()) {
+    if (els.pipBtn) els.pipBtn.click();
+    return;
+  }
+  if (_pipBusy) return;
+  _pipBusy = true;
+  if (els.pipBtn) els.pipBtn.disabled = true;
+  let promise = null, syncError = null;
+  try { promise = els.video.requestPictureInPicture(); } catch (err) { syncError = err; }
+  if (syncError) { _pipBusy = false; handlePipError(syncError); syncPipButton(); return; }
+  Promise.resolve(promise).then(() => {
+    _pipBusy = false; setStatus("Picture-in-picture on"); syncPipButton();
+  }).catch((err) => {
+    _pipBusy = false; handlePipError(err); syncPipButton();
+  });
 }
 
-// Video-area gestures: horizontal swipe = channel, vertical = volume,
-// double-tap = play/pause. Only touch pointers, only on the video
-// surface (never on native controls), with a dead zone so seek-bar
-// drags and scrolls are untouched. Video.js/Shaka pattern: gestures
-// supplement visible controls, never replace them.
+// Video-area gestures: horizontal swipe = channel, vertical swipe =
+// continuous volume (moved distance mapped to volume), single tap =
+// play/pause, long-press = zoom-to-fill toggle. Only touch/pen, only
+// on the video surface (never on native controls). Multi-pointer
+// (pinch / two-finger) cancels the gesture instead of misfiring a
+// channel jump: pointers are tracked by id and any second pointer
+// aborts. touch-action:none on the stage (CSS) keeps the browser
+// from stealing the stream, so pointermove actually arrives.
 (function initVideoGestures() {
   const v = els.video;
   if (!v || !els.stage) return;
-  let sx = 0, sy = 0, st = 0, tracking = false, lastTapAt = 0, lastTapX = 0;
+  const pointers = new Map(); // pointerId -> {x,y}
+  let primaryId = null, sx = 0, sy = 0, st = 0, startVol = 0.7, multi = false;
+  let longPressTimer = null, longPressed = false;
+  const clearLong = () => { if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; } };
   const onControls = (elx) => !!(elx && elx.closest && (elx.closest("button") || elx.closest("input") || elx.closest("select") || elx.closest("a")));
+  const resetGesture = () => {
+    pointers.clear(); primaryId = null; multi = false; longPressed = false; clearLong();
+  };
   els.stage.addEventListener("pointerdown", (ev) => {
     if (!state.gestures) return;
     if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return;
     if (onControls(ev.target)) return;
     if (ev.target !== v) return;
-    sx = ev.clientX; sy = ev.clientY; st = Date.now(); tracking = true;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size > 1) { multi = true; clearLong(); return; }
+    primaryId = ev.pointerId; sx = ev.clientX; sy = ev.clientY; st = Date.now();
+    startVol = isFinite(v.volume) ? v.volume : (isFinite(state.volume) ? state.volume : 0.7);
+    multi = false; longPressed = false;
+    clearLong();
+    longPressTimer = setTimeout(() => {
+      if (pointers.size !== 1 || multi) return;
+      longPressed = true;
+      toggleZoomFit();
+    }, 550);
   }, { passive: true });
-  els.stage.addEventListener("pointerup", (ev) => {
-    if (!tracking) return;
-    tracking = false;
-    if (!state.gestures || state.current < 0) return;
+  els.stage.addEventListener("pointermove", (ev) => {
+    if (!pointers.has(ev.pointerId)) return;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (multi || pointers.size !== 1 || ev.pointerId !== primaryId) return;
     const dx = ev.clientX - sx, dy = ev.clientY - sy;
-    const adx = Math.abs(dx), ady = Math.abs(dy);
-    const now = Date.now();
-    const isTap = Math.max(adx, ady) < 24 && now - st < 350;
-    if (!isTap) {
-      if (adx > 64 && adx > ady * 1.6) {
-        state._skipChain = 0;
-        step(dx < 0 ? 1 : -1);
-        setStatus(dx < 0 ? "Next channel" : "Previous channel");
-      } else if (ady > 48 && ady > adx * 1.6) {
-        const cur = isFinite(els.video.volume) ? els.video.volume : 0.7;
-        applyVolume(cur + (dy < 0 ? 0.1 : -0.1));
-        setStatus("Volume " + Math.round(els.video.volume * 100) + "%");
-      }
+    // Moving cancels the long-press zoom.
+    if (Math.abs(dx) > 18 || Math.abs(dy) > 18) clearLong();
+    // Continuous vertical volume once clearly vertical-intent.
+    if (Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+      applyVolume(startVol - dy / 220);
+      setStatus("Volume " + Math.round(v.volume * 100) + "%");
+    }
+  }, { passive: true });
+  const endPointer = (ev) => {
+    const wasPrimary = ev.pointerId === primaryId;
+    pointers.delete(ev.pointerId);
+    if (ev.type === "pointercancel") {
+      if (wasPrimary) resetGesture();
       return;
     }
-    // Double-tap: play/pause (delayed single tap would fight native
-    // controls, so single taps are left entirely to the browser).
-    if (now - lastTapAt < 350 && Math.abs(ev.clientX - lastTapX) < 60) {
-      lastTapAt = 0;
-      if (els.video.paused) attemptPlay(); else els.video.pause();
-      setStatus(els.video.paused ? "Paused" : "Playing");
-    } else {
-      lastTapAt = now; lastTapX = ev.clientX;
+    if (pointers.size > 0) { if (wasPrimary) primaryId = null; return; }
+    const wasMulti = multi, wasLong = longPressed;
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+    const dur = Date.now() - st;
+    resetGesture();
+    if (!state.gestures || state.current < 0 || wasMulti || !wasPrimary) return;
+    if (wasLong) return; // long-press already toggled zoom
+    const isTap = Math.max(adx, ady) < 24 && dur < 350;
+    if (isTap) {
+      if (v.paused) attemptPlay(); else v.pause();
+      setStatus(v.paused ? "Paused" : "Playing");
+      return;
     }
-  }, { passive: true });
-  els.stage.addEventListener("pointercancel", () => { tracking = false; }, { passive: true });
+    if (adx > 64 && adx > ady * 1.6) {
+      state._skipChain = 0;
+      step(dx < 0 ? 1 : -1);
+      setStatus(dx < 0 ? "Next channel" : "Previous channel");
+    }
+    // Vertical swipes already applied continuously in pointermove.
+  };
+  els.stage.addEventListener("pointerup", endPointer, { passive: true });
+  els.stage.addEventListener("pointercancel", endPointer, { passive: true });
+  els.stage.addEventListener("contextmenu", (ev) => { if (ev.target === v) ev.preventDefault(); });
 })();
+
+function toggleZoomFit() {
+  const fit = els.video.style.objectFit === "cover" ? "contain" : "cover";
+  els.video.style.objectFit = fit;
+  setStatus(fit === "cover" ? "Zoomed to fill" : "Zoomed to fit");
+  clearTimeout(toggleZoomFit._t);
+  toggleZoomFit._t = setTimeout(() => { els.video.style.objectFit = ""; }, 4000);
+}
 
 // PWA install prompt (Android Chrome): capture, offer via status once.
 let _installPrompt = null;
