@@ -280,6 +280,7 @@ const state = {
   fetchHistory: asArray(parseJsonSafe(storageGet("m3u-fetch-history", "[]"), [])).filter((h) => h && typeof h.url === "string"),
   hiddenChannels: asStringSet(parseJsonSafe(storageGet("m3u-hidden-channels", "[]"), [])),
   hiddenGroups: asStringSet(parseJsonSafe(storageGet("m3u-hidden-groups", "[]"), [])),
+  collapsedGroups: asStringSet(parseJsonSafe(storageGet("m3u-collapsed-groups", "[]"), [])),
   filterText: "",
   filterGroup: "",
   shuffle: false,
@@ -361,6 +362,28 @@ function saveFavs() {
 function saveHidden() {
   storageSet("m3u-hidden-channels", JSON.stringify([...state.hiddenChannels].slice(0, 5000)));
   storageSet("m3u-hidden-groups", JSON.stringify([...state.hiddenGroups]));
+}
+
+function saveCollapsedGroups() {
+  storageSet("m3u-collapsed-groups", JSON.stringify([...state.collapsedGroups]));
+}
+
+function groupRegionId(group) {
+  // Stable, selector-safe id for the disclosure region.
+  return "grp-" + encodeURIComponent(group || "Ungrouped").replace(/%/g, "_");
+}
+
+function isGroupCollapsed(group, forceOpen) {
+  if (forceOpen) return false;
+  return state.collapsedGroups.has(group || "Ungrouped");
+}
+
+function toggleGroup(group) {
+  const g = group || "Ungrouped";
+  if (state.collapsedGroups.has(g)) state.collapsedGroups.delete(g);
+  else state.collapsedGroups.add(g);
+  saveCollapsedGroups();
+  renderList();
 }
 
 function isHiddenEntry(e) {
@@ -471,7 +494,10 @@ function renderHistoryCombo(combo) {
 }
 
 function openHistoryCombo(combo) {
-  if (!state.fetchHistory.length) return;
+  // Open even with empty history so the bar always answers focus
+  // with feedback ("No recent playlists yet") instead of silence.
+  // (Previously an early return here made the search-bar dropdown
+  // look dead whenever history was empty or the input was cleared.)
   combo.open = true;
   combo.activeIndex = -1;
   renderHistoryCombo(combo);
@@ -520,7 +546,12 @@ function wireHistoryCombo(input, list) {
     if (!combo.open) openHistoryCombo(combo);
   });
   input.addEventListener("input", () => {
-    if (combo.open) { combo.activeIndex = -1; renderHistoryCombo(combo); }
+    // Typing always (re)opens the dropdown filtered to the text,
+    // so the search bar shows recents immediately on first keypress
+    // even if focus-open was missed (e.g. programmatic focus).
+    combo.open = true;
+    combo.activeIndex = -1;
+    renderHistoryCombo(combo);
     // Channel search still filters live (existing listener); the
     // dropdown above it just mirrors the same keystrokes.
   });
@@ -658,15 +689,37 @@ function renderList() {
     return;
   }
   const indexOf = new Map(state.entries.map((e, i) => [e, i]));
+  // While searching/filtering, every group with matches is forced
+  // open (collapsed state applies to the unfiltered browse view);
+  // the playing channel's group is always open too.
+  const filtering = !!(state.filterText.trim() || state.filterGroup || state._favOnly);
+  const currentGroup = state.current >= 0 && state.entries[state.current] ? (state.entries[state.current].group || "Ungrouped") : "";
+  const isCollapsedNow = (g) => !filtering && g !== currentGroup && state.collapsedGroups.has(g);
+  const allCollapsed = groups.length > 1 && groups.every(([g]) => isCollapsedNow(g));
   let html = "";
+  if (groups.length > 1) {
+    html += `<div class="groups-tools"><button type="button" id="groups-toggle-all" aria-expanded="${allCollapsed ? "false" : "true"}">${allCollapsed ? "Expand all" : "Collapse all"}</button></div>`;
+  }
   for (const [group, items] of groups) {
-    html += `<div class="group-head">${escapeHtml(group)} <span class="group-n">${items.length}</span></div>`;
-    for (const e of items) {
-      const idx = indexOf.get(e);
-      const active = idx === state.current ? " active" : "";
-      const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
-      const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
-      html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
+    const collapsed = isCollapsedNow(group);
+    const regionId = groupRegionId(group);
+    const containsCurrent = items.some((e) => indexOf.get(e) === state.current);
+    html += `<button type="button" class="group-head group-toggle${collapsed ? " collapsed" : ""}" data-group="${escapeHtml(group)}" aria-expanded="${collapsed ? "false" : "true"}" aria-controls="${regionId}">`
+      + `<span class="group-chev" aria-hidden="true">${collapsed ? "▸" : "▾"}</span>`
+      + `<span class="group-label">${escapeHtml(group)}</span>`
+      + `<span class="group-n">${items.length}</span>`
+      + (containsCurrent ? `<span class="group-now" aria-label="Now playing">▶</span>` : "")
+      + `</button>`;
+    if (!collapsed) {
+      html += `<div class="group-body" id="${regionId}" role="group" aria-label="${escapeHtml(group)}">`;
+      for (const e of items) {
+        const idx = indexOf.get(e);
+        const active = idx === state.current ? " active" : "";
+        const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
+        const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
+        html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
+      }
+      html += `</div>`;
     }
   }
   els.list.innerHTML = html;
@@ -1366,6 +1419,10 @@ function playIndex(idx, userInitiated) {
   // playback progress, see the watchdog) resets it.
   if (userInitiated) state._skipChain = 0;
   play(e, idx);
+  if (isOldTvTheme()) {
+    tvStaticBurst(650);
+    tvTuneOsd(e.name);
+  }
   // Keyboard/gesture zaps keep the playing row in view without
   // fighting a manual scroll (only when the row is off-screen).
   if (!state.sidebarHidden && els.list) {
@@ -1553,6 +1610,11 @@ function loadEntries(entries, label) {
   state.filterText = "";
   state._favOnly = false;
   els.search.value = "";
+  // Categories start collapsed on every fresh playlist (the playing
+  // group auto-opens in renderList). Saved collapsed set is replaced
+  // wholesale so groups from a previous playlist can't leak in.
+  state.collapsedGroups = new Set(entries.map((e) => e.group || "Ungrouped"));
+  saveCollapsedGroups();
   // A fresh playlist always lands visible: hiding the list right
   // after loading one reads as "nothing happened".
   if (state.sidebarHidden) applySidebarHidden(false, { silent: true });
@@ -1662,6 +1724,24 @@ document.addEventListener("pointerdown", () => {
 }, { passive: true });
 
 function handleChanClick(ev) {
+  // Category disclosure headers toggle before channel handling
+  // (they share the list click delegation but are not channels).
+  const gh = ev.target.closest ? ev.target.closest(".group-toggle") : null;
+  if (gh) {
+    if (ev.target.closest("#groups-toggle-all")) return;
+    toggleGroup(gh.getAttribute("data-group") || "Ungrouped");
+    return;
+  }
+  if (ev.target.id === "groups-toggle-all") {
+    const expanding = ev.target.getAttribute("aria-expanded") !== "true";
+    for (const [g] of groupEntries(state.entries.filter((e) => !isHiddenEntry(e)))) {
+      if (expanding) state.collapsedGroups.delete(g);
+      else state.collapsedGroups.add(g);
+    }
+    saveCollapsedGroups();
+    renderList();
+    return;
+  }
   const star = ev.target.closest(".star");
   const btn = ev.target.closest(".chan");
   if (!btn) return;
@@ -2028,13 +2108,69 @@ https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
-const THEMES = ["default", "greenit", "bluney", "yellen", "mono"];
+const THEMES = ["default", "greenit", "bluney", "yellen", "mono", "oldtv"];
+let _tvStaticTimer = null;
+let _tvOsdTimer = null;
+let _tvBootedForTheme = false;
+
+function isOldTvTheme() {
+  return document.documentElement.getAttribute("data-theme") === "oldtv";
+}
+
+function tvStaticBurst(durationMs) {
+  const elx = document.getElementById("tv-static");
+  if (!elx || !isOldTvTheme()) return;
+  elx.classList.add("on");
+  if (_tvStaticTimer) clearTimeout(_tvStaticTimer);
+  _tvStaticTimer = setTimeout(() => { elx.classList.remove("on"); }, Math.max(300, durationMs || 900));
+}
+
+function tvTuneOsd(label) {
+  const osd = document.getElementById("tv-osd");
+  if (!osd || !isOldTvTheme()) return;
+  const idx = state.current >= 0 ? state.current + 1 : 0;
+  const num = idx ? "CH " + String(idx).padStart(2, "0") : "CH --";
+  osd.innerHTML = `<span class="osd-line">TUNING… ${escapeHtml(num)}</span>` + (label ? `<span class="osd-sub">${escapeHtml(label)}</span>` : "");
+  osd.classList.add("on");
+  if (_tvOsdTimer) clearTimeout(_tvOsdTimer);
+  _tvOsdTimer = setTimeout(() => { osd.classList.remove("on"); }, 1600);
+}
+
+function tvBootSequence() {
+  if (!isOldTvTheme()) return;
+  const e = state.entries[state.current];
+  tvStaticBurst(1400);
+  tvTuneOsd(e ? e.name : "NO SIGNAL");
+  // Slow rolling refresh band while the tube "warms up".
+  document.documentElement.classList.add("tv-rolling");
+}
+
 function applyTheme(name) {
   const theme = THEMES.includes(name) ? name : "default";
+  const wasOldTv = isOldTvTheme();
   if (theme === "default") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
   if (els.themeSel) els.themeSel.value = theme;
   storageSet("m3u-theme", theme);
+  if (theme === "oldtv" && !wasOldTv) {
+    if (!_tvBootedForTheme) {
+      _tvBootedForTheme = true;
+      tvBootSequence();
+    } else {
+      tvStaticBurst(700);
+      const e = state.entries[state.current];
+      tvTuneOsd(e ? e.name : "");
+    }
+  } else if (theme !== "oldtv") {
+    _tvBootedForTheme = false;
+    const st = document.getElementById("tv-static");
+    const osd = document.getElementById("tv-osd");
+    if (st) st.classList.remove("on");
+    if (osd) osd.classList.remove("on");
+    document.documentElement.classList.remove("tv-rolling");
+    if (_tvStaticTimer) { clearTimeout(_tvStaticTimer); _tvStaticTimer = null; }
+    if (_tvOsdTimer) { clearTimeout(_tvOsdTimer); _tvOsdTimer = null; }
+  }
 }
 if (els.themeSel) els.themeSel.addEventListener("change", () => applyTheme(els.themeSel.value));
 applyTheme(storageGet("m3u-theme", "default"));
@@ -2058,34 +2194,74 @@ if (els.proxyBtn) {
   els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
 }
 
+function pipSupported() {
+  return "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && typeof els.video.requestPictureInPicture === "function" && !els.video.disablePictureInPicture;
+}
+
+function pipReady() {
+  const v = els.video;
+  // readyState HAVE_METADATA (1) is the hard floor; a video track
+  // must exist (audio-only streams reject with InvalidStateError).
+  if (v.readyState < 1) return false;
+  if (typeof v.videoWidth !== "number" || v.videoWidth === 0) {
+    // MSE/native metadata may lag videoWidth briefly; readyState>=2
+    // (HAVE_CURRENT_DATA) with a track-less stream still fails.
+    if (v.readyState < 2) return false;
+  }
+  return true;
+}
+
 function syncPipButton() {
   if (!els.pipBtn) return;
-  const supported = "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && typeof els.video.requestPictureInPicture === "function";
-  els.pipBtn.disabled = !supported && !document.pictureInPictureElement;
-  els.pipBtn.textContent = document.pictureInPictureElement ? "⧉ Exit PiP" : "⧉ PiP";
+  const inPip = !!document.pictureInPictureElement;
+  const supported = pipSupported();
+  els.pipBtn.disabled = !inPip && (!supported || !pipReady());
+  els.pipBtn.textContent = inPip ? "⧉ Exit PiP" : "⧉ PiP";
+  els.pipBtn.setAttribute("aria-label", inPip ? "Exit picture-in-picture" : "Enter picture-in-picture");
 }
+let _pipBusy = false;
 if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
-  if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
-  if (!("pictureInPictureEnabled" in document) || !document.pictureInPictureEnabled || typeof els.video.requestPictureInPicture !== "function") {
-    setStatus("Picture-in-picture is not available in this browser");
+  if (_pipBusy) return;
+  if (document.pictureInPictureElement) {
+    try { await document.exitPictureInPicture(); } catch (e) { /* already exited */ }
+    syncPipButton();
     return;
   }
-  if (els.video.readyState < 1) {
-    setStatus("Start playback first, then open Picture-in-picture");
+  if (!pipSupported()) {
+    setStatus("Picture-in-picture is not available in this browser (or is blocked by policy)");
+    syncPipButton();
     return;
   }
+  if (!pipReady()) {
+    setStatus("Picture-in-picture needs the video playing first — start a channel, then tap PiP");
+    syncPipButton();
+    return;
+  }
+  _pipBusy = true;
+  els.pipBtn.disabled = true;
   try {
+    // Must stay in the click handler's activation window: call it
+    // synchronously here, never await playback promises first.
     await els.video.requestPictureInPicture();
+    setStatus("Picture-in-picture on");
   } catch (err) {
-    if (err && err.name === "NotAllowedError") setStatus("Picture-in-picture was blocked — tap the button again");
-    else if (err && err.name === "InvalidStateError") setStatus("Picture-in-picture needs the video to be playing first");
-    else setStatus("Picture-in-picture not available for this stream");
+    const name = err && err.name ? err.name : "";
+    if (name === "NotAllowedError") setStatus("Picture-in-picture blocked — tap PiP again while the video is playing");
+    else if (name === "InvalidStateError") setStatus("Picture-in-picture needs video frames first — press play, then PiP");
+    else if (name === "NotSupportedError") setStatus("Picture-in-picture is not supported for this stream/browser");
+    else if (name === "SecurityError") setStatus("Picture-in-picture blocked by this site's policy");
+    else setStatus("Picture-in-picture failed (" + (name || "unknown") + ") — try again while playing");
+  } finally {
+    _pipBusy = false;
+    syncPipButton();
   }
 });
 document.addEventListener("enterpictureinpicture", syncPipButton, true);
 document.addEventListener("leavepictureinpicture", syncPipButton, true);
 els.video.addEventListener("loadedmetadata", syncPipButton);
 els.video.addEventListener("canplay", syncPipButton);
+els.video.addEventListener("playing", syncPipButton);
+els.video.addEventListener("emptied", syncPipButton);
 syncPipButton();
 
 let exportUrl = null;

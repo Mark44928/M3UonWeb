@@ -120,9 +120,20 @@ aside{background:var(--panel);border-right:1px solid var(--line);display:flex;fl
 [data-view="grid"] .chan{position:relative}
 #count{color:var(--muted);font-size:.88rem;padding:.5rem .9rem .4rem}
 #list{flex:1;overflow-y:auto;padding:.6rem .55rem 1rem}
-.group-head{font-weight:700;color:var(--accent2);padding:1.1rem .7rem .45rem;font-size:.88rem;text-transform:uppercase;letter-spacing:.03em}
+.group-head{font-weight:700;color:var(--accent2);padding:1.1rem .7rem .45rem;font-size:.88rem;text-transform:uppercase;letter-spacing:.03em;width:100%;text-align:left;background:transparent;border:none;display:flex;align-items:center;gap:.45rem}
 .group-head:first-child{padding-top:.45rem}
-.group-n{color:var(--muted);font-size:.78rem;font-weight:400}
+.group-head:hover{background:var(--panel2)}
+.group-head:focus-visible{outline:2px solid var(--accent2);outline-offset:-2px}
+.group-chev{flex:none;font-size:.8rem;color:var(--accent2);width:1em;text-align:center}
+.group-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-n{color:var(--muted);font-size:.78rem;font-weight:400;flex:none}
+.group-now{color:var(--accent2);font-size:.72rem;flex:none}
+.group-toggle.collapsed{opacity:.75}
+.group-body{display:block}
+.groups-tools{display:flex;justify-content:flex-end;padding:.2rem .3rem 0}
+.groups-tools button{background:none;border:none;color:var(--muted);font-size:.8rem;font-weight:600;padding:.35rem .5rem}
+.groups-tools button:hover{color:var(--fg)}
+@media(pointer:coarse){.group-head{min-height:48px}}
 .chan{display:flex;align-items:center;gap:.8rem;width:100%;text-align:left;background:transparent;border:1px solid transparent;padding:.65rem .7rem;border-radius:10px;margin-bottom:.3rem}
 .chan:hover{background:var(--panel2)}
 .chan.active{background:var(--accent);color:#fff}
@@ -147,6 +158,33 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 [data-theme="bluney"]{--bg:#0E1B2E;--panel:#122A46;--panel2:#1B3658;--fg:#E3EFF9;--muted:#7897B3;--accent:#2C4E78;--accent2:#7DBBFF;--line:#26415F;--danger:#F07178}
 [data-theme="yellen"]{--bg:#171408;--panel:#24200C;--panel2:#332B10;--fg:#F3E8B8;--muted:#A79765;--accent:#6E5B25;--accent2:#F2D14E;--line:#3D3312;--danger:#C76A52}
 [data-theme="mono"]{--bg:#0B0B0B;--panel:#161616;--panel2:#222222;--fg:#F0F0F0;--muted:#999999;--accent:#555555;--accent2:#DDDDDD;--line:#2A2A2A;--danger:#FF6B6B}
+[data-theme="oldtv"]{--bg:#050805;--panel:#0A120A;--panel2:#101A10;--fg:#9DF0A8;--muted:#5E8A64;--accent:#1E5B2A;--accent2:#4DFF88;--line:#1E3320;--danger:#FF7A6B}
+/* Old TV: CRT tube dressing. Layers live on #stage only (video area),
+   pointer-events none so native controls stay usable. Static is an
+   inline SVG turbulence texture stepped a few times a second;
+   scanlines/RGB mask/vignette are static gradients (free). The
+   rolling bar stays out of any filter and is disabled under
+   prefers-reduced-motion (global rule already kills animations). */
+#stage{position:relative}
+#tv-static,#tv-osd{display:none}
+[data-theme="oldtv"] #stage{isolation:isolate;background:#000}
+[data-theme="oldtv"] #tv-static{display:block;position:absolute;inset:0;pointer-events:none;z-index:3;opacity:0;mix-blend-mode:screen;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");background-size:200px 200px}
+[data-theme="oldtv"] #tv-static.on{opacity:.85;animation:tv-static-jump .28s steps(3) infinite}
+@keyframes tv-static-jump{0%{background-position:0 0}33%{background-position:53px -71px}66%{background-position:-41px 29px}100%{background-position:23px 57px}}
+[data-theme="oldtv"] #stage::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(to bottom,transparent 0 2px,rgba(0,0,0,.32) 2px 3px),repeating-linear-gradient(to right,rgba(255,0,0,.05) 0 1px,rgba(0,255,0,.05) 1px 2px,rgba(0,0,255,.05) 2px 3px)}
+[data-theme="oldtv"] #stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.55) 100%)}
+[data-theme="oldtv"] #tv-osd{display:none;position:absolute;top:14px;right:18px;z-index:5;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;color:#8dffb0;text-shadow:0 0 2px rgba(141,255,176,.8),0 0 12px rgba(141,255,176,.45),-1px 0 rgba(255,70,70,.35),1px 0 rgba(70,170,255,.35);letter-spacing:.08em}
+[data-theme="oldtv"] #tv-osd.on{display:block}
+[data-theme="oldtv"] #tv-osd .osd-line{display:block;font-size:clamp(1rem,3.5vw,1.6rem)}
+[data-theme="oldtv"] #tv-osd .osd-sub{display:block;font-size:clamp(.7rem,2vw,.9rem);color:#c8ffd4;margin-top:.15rem}
+[data-theme="oldtv"] body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+[data-theme="oldtv"] header h1,[data-theme="oldtv"] .group-head,[data-theme="oldtv"] #now-title{text-shadow:0 0 6px rgba(77,255,136,.35)}
+[data-theme="oldtv"] #stage video{filter:saturate(1.15) contrast(1.05)}
+[data-theme="oldtv"] .chan.active{box-shadow:inset 0 0 0 1px var(--accent2),0 0 10px rgba(77,255,136,.25)}
+.tv-roll{position:absolute;left:0;right:0;height:64px;top:-64px;pointer-events:none;z-index:4;background:linear-gradient(180deg,transparent,rgba(255,255,255,.07),transparent)}
+[data-theme="oldtv"].tv-rolling .tv-roll{animation:tv-roll 9s linear infinite}
+@keyframes tv-roll{to{transform:translateY(calc(100vh + 128px))}}
+@media(prefers-reduced-motion:reduce){[data-theme="oldtv"] #tv-static.on{animation:none}.tv-roll{display:none}}
 #theme-sel{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.45rem}
 
 #more-panel{background:var(--panel);border-top:1px solid var(--line);padding:.6rem .9rem .8rem;display:flex;flex-direction:column;gap:.55rem}
@@ -213,6 +251,7 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
       <option value="bluney">Bluney</option>
       <option value="yellen">Yellen</option>
       <option value="mono">Mono</option>
+      <option value="oldtv">Old TV</option>
     </select>
   </div>
 </header>
@@ -255,6 +294,9 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
   <section aria-label="Player">
     <div id="stage">
       <video id="player" controls playsinline></video>
+      <div id="tv-static" aria-hidden="true"></div>
+      <div class="tv-roll" aria-hidden="true"></div>
+      <div id="tv-osd" aria-hidden="true"></div>
       <div id="empty-state">
         <h2>Play an M3U playlist</h2>
         <p>Open a <code>.m3u</code> / <code>.m3u8</code> file, drag &amp; drop it anywhere, paste its text, or fetch a URL.<br>
@@ -566,6 +608,7 @@ const state = {
   fetchHistory: asArray(parseJsonSafe(storageGet("m3u-fetch-history", "[]"), [])).filter((h) => h && typeof h.url === "string"),
   hiddenChannels: asStringSet(parseJsonSafe(storageGet("m3u-hidden-channels", "[]"), [])),
   hiddenGroups: asStringSet(parseJsonSafe(storageGet("m3u-hidden-groups", "[]"), [])),
+  collapsedGroups: asStringSet(parseJsonSafe(storageGet("m3u-collapsed-groups", "[]"), [])),
   filterText: "",
   filterGroup: "",
   shuffle: false,
@@ -647,6 +690,28 @@ function saveFavs() {
 function saveHidden() {
   storageSet("m3u-hidden-channels", JSON.stringify([...state.hiddenChannels].slice(0, 5000)));
   storageSet("m3u-hidden-groups", JSON.stringify([...state.hiddenGroups]));
+}
+
+function saveCollapsedGroups() {
+  storageSet("m3u-collapsed-groups", JSON.stringify([...state.collapsedGroups]));
+}
+
+function groupRegionId(group) {
+  // Stable, selector-safe id for the disclosure region.
+  return "grp-" + encodeURIComponent(group || "Ungrouped").replace(/%/g, "_");
+}
+
+function isGroupCollapsed(group, forceOpen) {
+  if (forceOpen) return false;
+  return state.collapsedGroups.has(group || "Ungrouped");
+}
+
+function toggleGroup(group) {
+  const g = group || "Ungrouped";
+  if (state.collapsedGroups.has(g)) state.collapsedGroups.delete(g);
+  else state.collapsedGroups.add(g);
+  saveCollapsedGroups();
+  renderList();
 }
 
 function isHiddenEntry(e) {
@@ -757,7 +822,10 @@ function renderHistoryCombo(combo) {
 }
 
 function openHistoryCombo(combo) {
-  if (!state.fetchHistory.length) return;
+  // Open even with empty history so the bar always answers focus
+  // with feedback ("No recent playlists yet") instead of silence.
+  // (Previously an early return here made the search-bar dropdown
+  // look dead whenever history was empty or the input was cleared.)
   combo.open = true;
   combo.activeIndex = -1;
   renderHistoryCombo(combo);
@@ -806,7 +874,12 @@ function wireHistoryCombo(input, list) {
     if (!combo.open) openHistoryCombo(combo);
   });
   input.addEventListener("input", () => {
-    if (combo.open) { combo.activeIndex = -1; renderHistoryCombo(combo); }
+    // Typing always (re)opens the dropdown filtered to the text,
+    // so the search bar shows recents immediately on first keypress
+    // even if focus-open was missed (e.g. programmatic focus).
+    combo.open = true;
+    combo.activeIndex = -1;
+    renderHistoryCombo(combo);
     // Channel search still filters live (existing listener); the
     // dropdown above it just mirrors the same keystrokes.
   });
@@ -944,15 +1017,37 @@ function renderList() {
     return;
   }
   const indexOf = new Map(state.entries.map((e, i) => [e, i]));
+  // While searching/filtering, every group with matches is forced
+  // open (collapsed state applies to the unfiltered browse view);
+  // the playing channel's group is always open too.
+  const filtering = !!(state.filterText.trim() || state.filterGroup || state._favOnly);
+  const currentGroup = state.current >= 0 && state.entries[state.current] ? (state.entries[state.current].group || "Ungrouped") : "";
+  const isCollapsedNow = (g) => !filtering && g !== currentGroup && state.collapsedGroups.has(g);
+  const allCollapsed = groups.length > 1 && groups.every(([g]) => isCollapsedNow(g));
   let html = "";
+  if (groups.length > 1) {
+    html += `<div class="groups-tools"><button type="button" id="groups-toggle-all" aria-expanded="${allCollapsed ? "false" : "true"}">${allCollapsed ? "Expand all" : "Collapse all"}</button></div>`;
+  }
   for (const [group, items] of groups) {
-    html += `<div class="group-head">${escapeHtml(group)} <span class="group-n">${items.length}</span></div>`;
-    for (const e of items) {
-      const idx = indexOf.get(e);
-      const active = idx === state.current ? " active" : "";
-      const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
-      const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
-      html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
+    const collapsed = isCollapsedNow(group);
+    const regionId = groupRegionId(group);
+    const containsCurrent = items.some((e) => indexOf.get(e) === state.current);
+    html += `<button type="button" class="group-head group-toggle${collapsed ? " collapsed" : ""}" data-group="${escapeHtml(group)}" aria-expanded="${collapsed ? "false" : "true"}" aria-controls="${regionId}">`
+      + `<span class="group-chev" aria-hidden="true">${collapsed ? "▸" : "▾"}</span>`
+      + `<span class="group-label">${escapeHtml(group)}</span>`
+      + `<span class="group-n">${items.length}</span>`
+      + (containsCurrent ? `<span class="group-now" aria-label="Now playing">▶</span>` : "")
+      + `</button>`;
+    if (!collapsed) {
+      html += `<div class="group-body" id="${regionId}" role="group" aria-label="${escapeHtml(group)}">`;
+      for (const e of items) {
+        const idx = indexOf.get(e);
+        const active = idx === state.current ? " active" : "";
+        const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
+        const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
+        html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
+      }
+      html += `</div>`;
     }
   }
   els.list.innerHTML = html;
@@ -1652,6 +1747,10 @@ function playIndex(idx, userInitiated) {
   // playback progress, see the watchdog) resets it.
   if (userInitiated) state._skipChain = 0;
   play(e, idx);
+  if (isOldTvTheme()) {
+    tvStaticBurst(650);
+    tvTuneOsd(e.name);
+  }
   // Keyboard/gesture zaps keep the playing row in view without
   // fighting a manual scroll (only when the row is off-screen).
   if (!state.sidebarHidden && els.list) {
@@ -1839,6 +1938,11 @@ function loadEntries(entries, label) {
   state.filterText = "";
   state._favOnly = false;
   els.search.value = "";
+  // Categories start collapsed on every fresh playlist (the playing
+  // group auto-opens in renderList). Saved collapsed set is replaced
+  // wholesale so groups from a previous playlist can't leak in.
+  state.collapsedGroups = new Set(entries.map((e) => e.group || "Ungrouped"));
+  saveCollapsedGroups();
   // A fresh playlist always lands visible: hiding the list right
   // after loading one reads as "nothing happened".
   if (state.sidebarHidden) applySidebarHidden(false, { silent: true });
@@ -1948,6 +2052,24 @@ document.addEventListener("pointerdown", () => {
 }, { passive: true });
 
 function handleChanClick(ev) {
+  // Category disclosure headers toggle before channel handling
+  // (they share the list click delegation but are not channels).
+  const gh = ev.target.closest ? ev.target.closest(".group-toggle") : null;
+  if (gh) {
+    if (ev.target.closest("#groups-toggle-all")) return;
+    toggleGroup(gh.getAttribute("data-group") || "Ungrouped");
+    return;
+  }
+  if (ev.target.id === "groups-toggle-all") {
+    const expanding = ev.target.getAttribute("aria-expanded") !== "true";
+    for (const [g] of groupEntries(state.entries.filter((e) => !isHiddenEntry(e)))) {
+      if (expanding) state.collapsedGroups.delete(g);
+      else state.collapsedGroups.add(g);
+    }
+    saveCollapsedGroups();
+    renderList();
+    return;
+  }
   const star = ev.target.closest(".star");
   const btn = ev.target.closest(".chan");
   if (!btn) return;
@@ -2314,13 +2436,69 @@ https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
 
-const THEMES = ["default", "greenit", "bluney", "yellen", "mono"];
+const THEMES = ["default", "greenit", "bluney", "yellen", "mono", "oldtv"];
+let _tvStaticTimer = null;
+let _tvOsdTimer = null;
+let _tvBootedForTheme = false;
+
+function isOldTvTheme() {
+  return document.documentElement.getAttribute("data-theme") === "oldtv";
+}
+
+function tvStaticBurst(durationMs) {
+  const elx = document.getElementById("tv-static");
+  if (!elx || !isOldTvTheme()) return;
+  elx.classList.add("on");
+  if (_tvStaticTimer) clearTimeout(_tvStaticTimer);
+  _tvStaticTimer = setTimeout(() => { elx.classList.remove("on"); }, Math.max(300, durationMs || 900));
+}
+
+function tvTuneOsd(label) {
+  const osd = document.getElementById("tv-osd");
+  if (!osd || !isOldTvTheme()) return;
+  const idx = state.current >= 0 ? state.current + 1 : 0;
+  const num = idx ? "CH " + String(idx).padStart(2, "0") : "CH --";
+  osd.innerHTML = `<span class="osd-line">TUNING… ${escapeHtml(num)}</span>` + (label ? `<span class="osd-sub">${escapeHtml(label)}</span>` : "");
+  osd.classList.add("on");
+  if (_tvOsdTimer) clearTimeout(_tvOsdTimer);
+  _tvOsdTimer = setTimeout(() => { osd.classList.remove("on"); }, 1600);
+}
+
+function tvBootSequence() {
+  if (!isOldTvTheme()) return;
+  const e = state.entries[state.current];
+  tvStaticBurst(1400);
+  tvTuneOsd(e ? e.name : "NO SIGNAL");
+  // Slow rolling refresh band while the tube "warms up".
+  document.documentElement.classList.add("tv-rolling");
+}
+
 function applyTheme(name) {
   const theme = THEMES.includes(name) ? name : "default";
+  const wasOldTv = isOldTvTheme();
   if (theme === "default") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
   if (els.themeSel) els.themeSel.value = theme;
   storageSet("m3u-theme", theme);
+  if (theme === "oldtv" && !wasOldTv) {
+    if (!_tvBootedForTheme) {
+      _tvBootedForTheme = true;
+      tvBootSequence();
+    } else {
+      tvStaticBurst(700);
+      const e = state.entries[state.current];
+      tvTuneOsd(e ? e.name : "");
+    }
+  } else if (theme !== "oldtv") {
+    _tvBootedForTheme = false;
+    const st = document.getElementById("tv-static");
+    const osd = document.getElementById("tv-osd");
+    if (st) st.classList.remove("on");
+    if (osd) osd.classList.remove("on");
+    document.documentElement.classList.remove("tv-rolling");
+    if (_tvStaticTimer) { clearTimeout(_tvStaticTimer); _tvStaticTimer = null; }
+    if (_tvOsdTimer) { clearTimeout(_tvOsdTimer); _tvOsdTimer = null; }
+  }
 }
 if (els.themeSel) els.themeSel.addEventListener("change", () => applyTheme(els.themeSel.value));
 applyTheme(storageGet("m3u-theme", "default"));
@@ -2344,34 +2522,74 @@ if (els.proxyBtn) {
   els.proxyBtn.textContent = state.useProxy ? "🔀 Proxy on" : "🔀 Proxy";
 }
 
+function pipSupported() {
+  return "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && typeof els.video.requestPictureInPicture === "function" && !els.video.disablePictureInPicture;
+}
+
+function pipReady() {
+  const v = els.video;
+  // readyState HAVE_METADATA (1) is the hard floor; a video track
+  // must exist (audio-only streams reject with InvalidStateError).
+  if (v.readyState < 1) return false;
+  if (typeof v.videoWidth !== "number" || v.videoWidth === 0) {
+    // MSE/native metadata may lag videoWidth briefly; readyState>=2
+    // (HAVE_CURRENT_DATA) with a track-less stream still fails.
+    if (v.readyState < 2) return false;
+  }
+  return true;
+}
+
 function syncPipButton() {
   if (!els.pipBtn) return;
-  const supported = "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && typeof els.video.requestPictureInPicture === "function";
-  els.pipBtn.disabled = !supported && !document.pictureInPictureElement;
-  els.pipBtn.textContent = document.pictureInPictureElement ? "⧉ Exit PiP" : "⧉ PiP";
+  const inPip = !!document.pictureInPictureElement;
+  const supported = pipSupported();
+  els.pipBtn.disabled = !inPip && (!supported || !pipReady());
+  els.pipBtn.textContent = inPip ? "⧉ Exit PiP" : "⧉ PiP";
+  els.pipBtn.setAttribute("aria-label", inPip ? "Exit picture-in-picture" : "Enter picture-in-picture");
 }
+let _pipBusy = false;
 if (els.pipBtn) els.pipBtn.addEventListener("click", async () => {
-  if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
-  if (!("pictureInPictureEnabled" in document) || !document.pictureInPictureEnabled || typeof els.video.requestPictureInPicture !== "function") {
-    setStatus("Picture-in-picture is not available in this browser");
+  if (_pipBusy) return;
+  if (document.pictureInPictureElement) {
+    try { await document.exitPictureInPicture(); } catch (e) { /* already exited */ }
+    syncPipButton();
     return;
   }
-  if (els.video.readyState < 1) {
-    setStatus("Start playback first, then open Picture-in-picture");
+  if (!pipSupported()) {
+    setStatus("Picture-in-picture is not available in this browser (or is blocked by policy)");
+    syncPipButton();
     return;
   }
+  if (!pipReady()) {
+    setStatus("Picture-in-picture needs the video playing first — start a channel, then tap PiP");
+    syncPipButton();
+    return;
+  }
+  _pipBusy = true;
+  els.pipBtn.disabled = true;
   try {
+    // Must stay in the click handler's activation window: call it
+    // synchronously here, never await playback promises first.
     await els.video.requestPictureInPicture();
+    setStatus("Picture-in-picture on");
   } catch (err) {
-    if (err && err.name === "NotAllowedError") setStatus("Picture-in-picture was blocked — tap the button again");
-    else if (err && err.name === "InvalidStateError") setStatus("Picture-in-picture needs the video to be playing first");
-    else setStatus("Picture-in-picture not available for this stream");
+    const name = err && err.name ? err.name : "";
+    if (name === "NotAllowedError") setStatus("Picture-in-picture blocked — tap PiP again while the video is playing");
+    else if (name === "InvalidStateError") setStatus("Picture-in-picture needs video frames first — press play, then PiP");
+    else if (name === "NotSupportedError") setStatus("Picture-in-picture is not supported for this stream/browser");
+    else if (name === "SecurityError") setStatus("Picture-in-picture blocked by this site's policy");
+    else setStatus("Picture-in-picture failed (" + (name || "unknown") + ") — try again while playing");
+  } finally {
+    _pipBusy = false;
+    syncPipButton();
   }
 });
 document.addEventListener("enterpictureinpicture", syncPipButton, true);
 document.addEventListener("leavepictureinpicture", syncPipButton, true);
 els.video.addEventListener("loadedmetadata", syncPipButton);
 els.video.addEventListener("canplay", syncPipButton);
+els.video.addEventListener("playing", syncPipButton);
+els.video.addEventListener("emptied", syncPipButton);
 syncPipButton();
 
 let exportUrl = null;

@@ -293,5 +293,42 @@ check("history dedupe case-insensitive", src.includes("normalizedHistoryUrl(h.ur
 check("history CSS dropdown", cssSrc.includes(".combo-list{") && cssSrc.includes(".combo-item{") && cssSrc.includes(".combo-rm{"));
 check("sw cache bumped v9+", /"m3uonweb-v[9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
 
+// ---- Collapsible categories (group dropdowns) ----
+check("collapsed groups persisted", src.includes('storageGet("m3u-collapsed-groups"') && src.includes('storageSet("m3u-collapsed-groups"') && src.includes("function saveCollapsedGroups()"));
+check("group header is a disclosure button", src.includes('class="group-head group-toggle') && src.includes('aria-expanded="${collapsed ? "false" : "true"}"') && src.includes('aria-controls="${regionId}"'));
+check("group chevron + count + now marker", src.includes("group-chev") && src.includes("group-n") && src.includes("group-now"));
+check("collapsed groups omit rows", src.includes("if (!collapsed) {") && src.includes('class="group-body"'));
+check("filtering forces groups open", src.includes("const filtering = !!(") && src.includes("state.filterText.trim() || state.filterGroup || state._favOnly"));
+check("playing group forced open", src.includes("const isCollapsedNow = (g) => !filtering && g !== currentGroup"));
+check("toggle wired in click delegation", src.includes('ev.target.closest(".group-toggle")') && src.includes('toggleGroup(gh.getAttribute("data-group")'));
+check("expand/collapse all wired", src.includes('id="groups-toggle-all"') && src.includes("Expand all") && src.includes("Collapse all"));
+check("group CSS disclosure", cssSrc.includes(".group-head{") && cssSrc.includes(".group-chev{") && cssSrc.includes(".groups-tools{"));
+check("sw cache bumped v12+", /"m3uonweb-v\d\d+"/.test(swSrc));
+
+// ---- Old TV theme ----
+check("oldtv in theme list + shell", src.includes('"oldtv"') && shellSrc.includes('<option value="oldtv">Old TV</option>'));
+check("oldtv static + OSD elements", shellSrc.includes('id="tv-static"') && shellSrc.includes('id="tv-osd"') && shellSrc.includes('class="tv-roll"'));
+check("oldtv CSS layers", cssSrc.includes('[data-theme="oldtv"]') && cssSrc.includes("#tv-static") && cssSrc.includes("tv-static-jump") && cssSrc.includes("repeating-linear-gradient"));
+check("oldtv tuning OSD text", src.includes("TUNING…") && src.includes('"CH "') && src.includes("padStart(2, \"0\")"));
+check("oldtv boot + zap bursts", src.includes("function tvBootSequence()") && src.includes("tvStaticBurst(650)") && src.includes("tvStaticBurst(1400)"));
+check("oldtv reduced-motion safe", cssSrc.includes("@media(prefers-reduced-motion:reduce)") && cssSrc.includes('[data-theme="oldtv"] #tv-static.on{animation:none}'));
+check("sw cache bumped v13+", /"m3uonweb-v\d\d+"/.test(swSrc));
+
+// ---- Default-collapsed categories, search recents, PiP hardening ----
+// (loadEntries seeds collapsedGroups from the fresh playlist, so the
+// persisted set can never leak groups across playlists.)
+check("categories collapsed on load", src.includes("state.collapsedGroups = new Set(entries.map((e) => e.group || \"Ungrouped\"));") && src.includes("saveCollapsedGroups();"));
+// (History opens even when empty + re-opens on every keypress, so
+// the channel search bar can never look dead on focus.)
+check("history opens with empty history", src.includes("combo.open = true;") && !src.includes("if (!state.fetchHistory.length) return;"));
+check("history reopens on type", src.includes("combo.open = true;\n    combo.activeIndex = -1;"));
+// (PiP: busy guard, readiness incl. videoWidth, per-error copy,
+// emptied/playing re-sync — spec failure modes from MDN/Chromium.)
+check("pip busy guard", src.includes("let _pipBusy = false;") && src.includes("if (_pipBusy) return;"));
+check("pip readiness checks track", src.includes("function pipReady()") && src.includes("v.videoWidth"));
+check("pip error copy per name", src.includes('name === "NotAllowedError"') && src.includes('name === "InvalidStateError"') && src.includes('name === "NotSupportedError"') && src.includes('name === "SecurityError"'));
+check("pip resyncs on emptied/playing", src.includes('addEventListener("emptied", syncPipButton)') && src.includes('addEventListener("playing", syncPipButton)'));
+check("sw cache bumped v14", swSrc.includes('"m3uonweb-v14"'));
+
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
