@@ -15,7 +15,7 @@ Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `
 - Resilient playback: codec-probed rendition start, hls.js media-error recovery and level step-down, DASH error handling by code, 12s stall watchdog, and **auto-skip** of dead channels (toggleable, bounded to one full pass)
 - Android-friendly: Media Session (notification + headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted-autoplay fallback with tap-to-unmute
 - Prev / next / shuffle, keyboard: `←` `→` step, `Space` play-pause
-- Five themes — Default, Greenit, Bluney, Yellen, Mono (persisted; guarded by a drift test like CalculaHTML)
+- Six themes — Default, Greenit, Bluney, Yellen, Mono, Old TV (persisted; guarded by a drift test like CalculaHTML). **Old TV** dresses the player as a CRT set: green-phosphor palette, scanlines/RGB mask/vignette on the video, animated static with a `TUNING… CH nn` on-screen display when you switch the theme on or change channel.
 - Export the loaded playlist back to `.m3u`
 - Sample button loads two public single-rendition test streams so you can try it instantly
 
