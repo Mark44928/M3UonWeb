@@ -1019,6 +1019,7 @@ function renderMorePanel() {
   if (hiddenN > 0) html += `<button type="button" id="more-unhide">Show hidden (${hiddenN})</button>`;
   if (state.favorites.size) html += `<button type="button" id="more-clear-favs">Clear favorites</button>`;
   html += `</div>`;
+  html += `<p class="more-note">Note: some channels may not work in a browser.</p>`;
   html += `<p class="more-note">Hidden channels stay hidden on this device until you show them again. Nothing is uploaded.</p>`;
   host.innerHTML = html;
 }
