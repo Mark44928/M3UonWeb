@@ -283,6 +283,7 @@ check("history dropdowns markup", shellSrc.includes('id="search-history-list"') 
 check("sidebar history block removed", !shellSrc.includes('id="fetch-history"') && !src.includes('group-head">Playlist history'));
 check("history combo wired both bars", src.includes("wireHistoryCombo(els.search, els.searchHistoryList)") && src.includes("wireHistoryCombo(els.urlInput, els.urlHistoryList)"));
 check("history opens on focus", src.includes('input.addEventListener("focus"') && src.includes("openHistoryCombo(combo)"));
+check("history closed combos stay hidden", src.includes("for (const c of historyCombos) if (c.open) renderHistoryCombo(c);") && src.includes("if (!combo.open) { list.hidden = true; return; }") && !src.includes("renderHistoryCombo(c, true)"));
 check("history filters as you type", src.includes("function historyItemsFor(query)") && src.includes("foldText(h.url).includes(q)"));
 check("history keyboard nav", src.includes('ev.key === "ArrowDown"') && src.includes('ev.key === "ArrowUp"') && src.includes("aria-activedescendant"));
 check("history Enter picks, Escape closes", src.includes("pickHistoryItem(combo, combo.activeIndex)") && src.includes('ev.key === "Escape"'));

@@ -427,20 +427,24 @@ function historyItemsFor(query) {
 function comboOptionId(prefix, i) { return prefix + "-opt-" + i; }
 
 function renderHistoryDropdowns() {
-  for (const c of historyCombos) renderHistoryCombo(c, true);
+  // Background re-render (history saved/removed/cleared): only touch
+  // combos that are actually open. Closed combos must stay hidden —
+  // un-hiding them here left an empty "No recent playlists yet" box
+  // permanently rendered under the sidebar search bar.
+  for (const c of historyCombos) if (c.open) renderHistoryCombo(c);
 }
 
-function renderHistoryCombo(combo, keepOpen) {
+function renderHistoryCombo(combo) {
   const { input, list } = combo;
   if (!list) return;
   const items = historyItemsFor(input.value);
   combo.items = items;
   if (combo.activeIndex >= items.length) combo.activeIndex = items.length ? items.length - 1 : -1;
-  if (!combo.open && !keepOpen) { list.hidden = true; return; }
+  if (!combo.open) { list.hidden = true; return; }
   if (!items.length) {
     list.innerHTML = `<div class="combo-empty">No recent playlists${String(input.value || "").trim() ? " match" : " yet"}</div>`;
-    list.hidden = !(combo.open || keepOpen);
-    input.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
     input.removeAttribute("aria-activedescendant");
     return;
   }
@@ -457,8 +461,8 @@ function renderHistoryCombo(combo, keepOpen) {
       + `</div>`;
   });
   list.innerHTML = html;
-  list.hidden = !combo.open && !keepOpen;
-  input.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+  list.hidden = false;
+  input.setAttribute("aria-expanded", "true");
   if (combo.activeIndex >= 0 && items.length) {
     input.setAttribute("aria-activedescendant", comboOptionId(prefix, combo.activeIndex));
   } else {
@@ -533,11 +537,11 @@ function wireHistoryCombo(input, list) {
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
       combo.activeIndex = n ? Math.min(combo.activeIndex + 1, n - 1) : -1;
-      renderHistoryCombo(combo, true);
+      renderHistoryCombo(combo);
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
       combo.activeIndex = n ? Math.max(combo.activeIndex - 1, -1) : -1;
-      renderHistoryCombo(combo, true);
+      renderHistoryCombo(combo);
     } else if (ev.key === "Enter") {
       if (combo.activeIndex >= 0) {
         ev.preventDefault();
@@ -581,7 +585,7 @@ function wireHistoryCombo(input, list) {
     const item = ev.target.closest ? ev.target.closest("[data-combo-index]") : null;
     if (!item) return;
     const idx = Number(item.getAttribute("data-combo-index"));
-    if (idx !== combo.activeIndex) { combo.activeIndex = idx; renderHistoryCombo(combo, true); }
+    if (idx !== combo.activeIndex) { combo.activeIndex = idx; renderHistoryCombo(combo); }
   });
   return combo;
 }
