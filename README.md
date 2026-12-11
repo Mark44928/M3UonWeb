@@ -11,6 +11,7 @@ Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `
 ## Screenshots
 
 ![M3UonWeb player (live site)](docs/screenshot-web.png)
+![M3UonWeb with the sample playlist loaded](docs/screenshot-loaded.png)
 
 ## Features
 
