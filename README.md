@@ -6,6 +6,12 @@
 
 Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `index.html` with inline CSS/JS (synced from `css/` and `js/`), a service worker for offline use, and HLS playback via hls.js from CDN when the browser lacks native HLS.
 
+<!-- screenshots -->
+
+## Screenshots
+
+![M3UonWeb player (live site)](docs/screenshot-web.png)
+
 ## Features
 
 - Load playlists four ways: file picker, drag & drop, clipboard paste, or URL fetch
