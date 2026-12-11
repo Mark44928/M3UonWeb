@@ -56,6 +56,14 @@ make sync-size    # only the CSS half
 
 `index.html` is the artifact; edit `css/styles.css` / `js/app.js` and run `make sync`. See [AGENTS.md](AGENTS.md) for invariants and [CONTRIBUTING.md](CONTRIBUTING.md) for the rules that keep this repo consistent.
 
+## More from Mark44928
+
+Built by [Mark44928](https://github.com/Mark44928) — dependency-free Termux + Linux tools, games, calculators, themes and offline-first web PWAs.
+
+- [GitHub profile](https://github.com/Mark44928)
+- [Project hub](https://mark44928.github.io/Mark44928/)
+- [TuxMorph](https://github.com/Mark44928/TuxMorph) · [SnakTUI](https://github.com/Mark44928/SnakTUI) · [Pythonator](https://github.com/Mark44928/Pythonator)
+
 ## License
 
 MIT
