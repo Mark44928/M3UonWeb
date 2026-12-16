@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -193,7 +193,7 @@ check("sw reload loop-guarded", src.includes('sessionStorage.getItem("m3u-sw-rel
 check("sw waiting asked to activate", src.includes('waiting.postMessage({ type: "SKIP_WAITING" })') && swSrc.includes('event.data.type === "SKIP_WAITING"'));
 check("sw periodic update check", src.includes("reg.update().catch"));
 check("sw cache bumped v4+", /"m3uonweb-v[4-9]"/.test(swSrc) || /"m3uonweb-v\d\d+"/.test(swSrc));
-check("export url revoked once", src.includes("if (exportUrl === url)"));
+check("export blob revoked per-URL", src.includes("setTimeout(() => URL.revokeObjectURL(url), 2000)") && !src.includes("exportUrl"));
 
 // ---- Logos + More options (Recent strip removed) ----
 check("logo initials two words", logoInitials("BBC News") === "BN");
@@ -232,7 +232,7 @@ check("sort + view controls wired", src.includes('els.sortSel.addEventListener("
 check("grid view CSS", readFileSync(new URL("../css/styles.css", import.meta.url), "utf8").includes('[data-view="grid"]') && src.includes("function applyViewMode(mode)"));
 check("now logo badge", src.includes('els.nowLogo') && src.includes('logoHtml(e, "logo-lg")'));
 check("status auto-clear transient only", src.includes("let _statusTimer") && src.includes("clearTimeout(_statusTimer)") && src.includes("3500"));
-check("volume persisted + slider", src.includes('storageGet("m3u-volume"') && src.includes('id="more-volume"') && src.includes("function applyVolume(v)"));
+check("volume persisted + slider", src.includes('storageGet("m3u-volume"') && src.includes('id="more-volume"') && src.includes("function applyVolume(v, keepMuted)"));
 check("gestures toggle persisted", src.includes('storageGet("m3u-gestures"') && src.includes('id="more-gestures"'));
 check("swipe channel change on video only", src.includes("initVideoGestures") && src.includes('ev.target !== v') && src.includes("step(dx < 0 ? 1 : -1)"));
 check("swipe volume continuous + tap/long-press", src.includes("applyVolume(startVol - dy / 220)") && src.includes("function toggleZoomFit()") && src.includes("wasLong") && src.includes("pointers.size > 1"));
@@ -357,7 +357,7 @@ check("autoskip persisted + synced", src.includes('storageGet("m3u-autoskip", "1
 check("shuffle persisted + synced", src.includes('storageGet("m3u-shuffle", "0")') && src.includes('storageSet("m3u-shuffle"') && src.includes("function syncShuffleBtn()") && src.includes("syncShuffleBtn();"));
 check("proxy restored synced at boot", src.includes('storageGet("m3u-proxy", "1")') && src.includes("els.proxyBtn.setAttribute(\"aria-pressed\", state.useProxy ? \"true\" : \"false\");"));
 check("pre-paint restore script", shellSrc.includes('localStorage.getItem("m3u-theme")') && shellSrc.includes('localStorage.getItem("m3u-view")') && shellSrc.includes('localStorage.getItem("m3u-sidebar")') && shellSrc.indexOf('localStorage.getItem("m3u-theme")') < shellSrc.indexOf("<style>"));
-check("boot applies all persisted options", src.includes("applyViewMode(state.viewMode);") && src.includes("applyVolume(state.volume);") && src.includes("applySidebarHidden(state.sidebarHidden, { silent: true });") && src.includes("applyTheme(storageGet(\"m3u-theme\""));
+check("boot applies all persisted options", src.includes("applyViewMode(state.viewMode);") && src.includes("applyVolume(state.volume, true);") && src.includes("applySidebarHidden(state.sidebarHidden, { silent: true });") && src.includes("applyTheme(storageGet(\"m3u-theme\""));
 check("sw cache bumped v18+", /"m3uonweb-v\d\d+"/.test(swSrc));
 // ---- Session restore (last playlist/channel/mute) + stage fullscreen ----
 check("last playlist saved on fetch", src.includes('storageSet("m3u-last-playlist", clean)') && src.includes("saveLastPlaylist(url);"));
@@ -381,13 +381,217 @@ check("gesture continuous volume on move", src.includes("applyVolume(startVol - 
 check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
 check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
 check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
-check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"'));
-check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"'));
+check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
 check("browser channel note shown", src.includes("some channels may not work in a browser. If a channel didn't work, it might be a limitation of this web player or a broken channel.") && shellSrc.includes("limitation of this web player or a broken channel"));
-check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"'));
-check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"'));
+check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
 check("seo json-ld present", shellSrc.includes("application/ld+json") && shellSrc.includes("WebApplication"));
-check("sw cache bumped v27", swSrc.includes('"m3uonweb-v27"'));
+check("sw cache bumped v27", swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v28", swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v29", swSrc.includes('"m3uonweb-v29"'));
+
+// ---- Mega overhaul: VOD resume position, mute button, j/k, live region, parser option order ----
+// Resume math is pure: exercise it directly.
+check("formatClock m:ss", formatClock(65) === "1:05" && formatClock(0) === "0:00" && formatClock(9) === "0:09");
+check("formatClock h:mm:ss", formatClock(3661) === "1:01:01" && formatClock(3600) === "1:00:00");
+check("formatClock truncates + clamps", formatClock(59.9) === "0:59" && formatClock(-3) === "0:00" && formatClock(NaN) === "0:00");
+check("resume mid-vod", resumeTargetFor(120, 600) === 120);
+check("resume just-opened skipped", resumeTargetFor(3, 600) === -1);
+check("resume near end skipped", resumeTargetFor(595, 600) === -1 && resumeTargetFor(590, 600) === -1);
+check("resume past end skipped", resumeTargetFor(700, 600) === -1);
+check("resume live skipped", resumeTargetFor(120, Infinity) === -1);
+check("resume unknown duration skipped", resumeTargetFor(120, NaN) === -1);
+check("resume bad input skipped", resumeTargetFor("abc", 600) === -1 && resumeTargetFor(null, 600) === -1 && resumeTargetFor(undefined, 600) === -1);
+check("save position vod only", shouldSavePosition(30, 600) === true && shouldSavePosition(30, NaN) === false && shouldSavePosition(30, Infinity) === false);
+check("save position bounds", shouldSavePosition(0, 600) === false && shouldSavePosition(-1, 600) === false && shouldSavePosition(598, 600) === false && shouldSavePosition("42", 600) === true);
+// Resume wiring (storage + video events need a DOM; guard the hookup).
+check("position persisted under m3u-last-position", src.includes('storageSet("m3u-last-position"') && src.includes('storageGet("m3u-last-position"'));
+check("switch flushes outgoing position", src.includes("function flushLastPosition()") && src.includes("flushLastPosition();\n  state.current = idx;"));
+check("position flushed on pagehide", src.includes('window.addEventListener("pagehide", () => { flushLastPosition(); releaseWakeLock(); });'));
+check("position saved during playback", src.includes("saveLastPosition(els.video.currentTime, els.video.duration);"));
+check("throttled save with force escape", src.includes("function saveLastPositionFor(entry, pos, duration, force)") && src.includes("now - state._posSaveAt < 5000"));
+check("ended clears resume position", src.includes('els.video.addEventListener("ended", clearLastPositionForCurrent);') && src.includes("function clearLastPositionForCurrent()"));
+check("resume seeks on loadedmetadata", src.includes('els.video.addEventListener("loadedmetadata", maybeResumePosition);') && src.includes('els.video.addEventListener("durationchange", maybeResumePosition);') && src.includes("function maybeResumePosition()"));
+check("resume pending is url-guarded", src.includes("if (!e || e.url !== p.url) { state._pendingResume = null; return; }"));
+check("resume queued only for restored playlist", src.includes("state._pendingResume = { url: entries[startIdx].url, pos: Number(pos.pos) };") && src.includes("resumeLastChannel: true"));
+check("resume reset on fresh playlist", src.includes("state.current = -1;\n  state._pendingResume = null;"));
+// Mute: visible control, one toggle path for button + M key, persists.
+check("mute button in shell", shellSrc.includes('id="mute-btn"') && shellSrc.includes('aria-label="Mute"'));
+check("mute toggle shared by button + M key", src.includes("function toggleMute()") && src.includes('els.muteBtn.addEventListener("click", toggleMute)') && src.includes('else if (ev.key === "m" || ev.key === "M") {\n    toggleMute();'));
+check("mute button synced on volumechange + boot", src.includes('els.video.addEventListener("volumechange", syncMuteBtn);') && src.includes("els.video.muted = state.muted;\nsyncMuteBtn();"));
+check("boot restore keeps persisted mute", src.includes("applyVolume(state.volume, true)") && src.includes("if (vol > 0 && !keepMuted)"));
+check("autoplay tap-unmute skips mute button", src.includes('closest("#mute-btn")') && src.includes("&& !onMuteBtn"));
+// j/k zapping + help parity.
+check("j/k channel keys", src.includes('else if (ev.key === "j" || ev.key === "J") { state._skipChain = 0; step(1); }') && src.includes('else if (ev.key === "k" || ev.key === "K") { state._skipChain = 0; step(-1); }'));
+check("help lists j/k", src.includes("←/→ or J/K previous/next channel"));
+// Screen-reader track-change announcements.
+check("now-playing live region markup", shellSrc.includes('id="now-announce"') && shellSrc.includes('class="sr-only"'));
+check("sr-only CSS", cssSrc.includes(".sr-only{position:absolute"));
+check("announcer wired in renderNow", src.includes("function announceNow(e)") && src.includes("announceNow(e);") && src.includes("announceNow(null);"));
+// Parser: options emitted above #EXTINF attach to the entry; still no
+// leaking across entries (cleared after every URL push).
+const vlcAbove = parseM3U("#EXTM3U\n#EXTVLCOPT:http-user-agent=UA0\n#EXTINF:-1,A\nhttps://a.example/x.m3u8\n#EXTINF:-1,B\nhttps://b.example/y.m3u8");
+check("options above EXTINF kept", vlcAbove[0].vlc && vlcAbove[0].vlc["http-user-agent"] === "UA0");
+check("options do not leak to next entry", vlcAbove[1].vlc === null);
+const kodiAbove = parseM3U("#KODIPROP:inputstream.adaptive.manifest_type=mpd\n#EXTINF:-1,A\nhttps://a.example/manifest");
+check("kodi prop above EXTINF kept", kodiAbove[0].kodi && isDashUrl(kodiAbove[0].url, kodiAbove[0]) === true);
+// Duplicate names: distinct URLs stay distinct entries (downstream keys are urls).
+const dupNames = parseM3U("#EXTM3U\n#EXTINF:-1,Same Name\nhttps://a.example/same.m3u8\n#EXTINF:-1,Same Name\nhttps://b.example/same.m3u8");
+check("duplicate names kept as separate entries", dupNames.length === 2 && dupNames[0].name === "Same Name" && dupNames[1].name === "Same Name");
+check("duplicate names distinct urls", dupNames[0].url !== dupNames[1].url);
+// tvg-name fallback when the comma name is empty or missing.
+check("tvg-name fallback empty name", parseExtinf('#EXTINF:-1 tvg-name="Fallback Name",').name === "Fallback Name");
+check("tvg-name fallback no comma", parseExtinf('#EXTINF:-1 tvg-name="No Comma Name"').name === "No Comma Name");
+
+// ---- Deep audit fixes: EXTGRP leak, keydown guards, export round-trip +
+// blob revoke, playback lifecycle outside the Media Session guard. ----
+// #EXTGRP belongs to the next entry only; it must not leak into later
+// group-less rows (the parser used to keep it alive forever).
+const extgrpLeak = parseM3U("#EXTM3U\n#EXTGRP:Movies\n#EXTINF:-1,A\nhttps://a.example/x.m3u8\n#EXTINF:-1,B\nhttps://b.example/y.m3u8");
+check("EXTGRP applies to its entry", extgrpLeak[0].group === "Movies");
+check("EXTGRP does not leak to later entries", extgrpLeak[1].group === "");
+// Export must round-trip every parsed option: dropping #KODIPROP would
+// silently change DASH routing on re-import.
+const optRound = parseM3U("#EXTM3U\n#KODIPROP:inputstream.adaptive.manifest_type=mpd\n#EXTINF:-1,Dash Chan\nhttps://a.example/manifest\n#EXTINF:-1,Vlc Chan\n#EXTVLCOPT:http-user-agent=UA\n#EXTVLCOPT:program-id=9\nhttps://b.example/v.ts");
+const optExport = exportM3U(optRound);
+const optRe = parseM3U(optExport);
+check("export keeps KODIPROP", optExport.includes("#KODIPROP:inputstream.adaptive.manifest_type=mpd"));
+check("export keeps non-UA EXTVLCOPT", optExport.includes("#EXTVLCOPT:program-id=9"));
+check("KODIPROP survives round-trip as DASH", optRe[0].kodi && isDashUrl(optRe[0].url, optRe[0]) === true);
+check("EXTVLCOPT survives round-trip", optRe[1].vlc && optRe[1].vlc["program-id"] === "9" && optRe[1].vlc["http-user-agent"] === "UA");
+// Keydown: every form control keeps its own keys (the volume slider's
+// arrows used to double-fire and zap channels), modifier chords stay theirs.
+check("keydown guard covers all INPUT controls", src.includes('t.tagName === "INPUT"') && src.includes('t.tagName === "SELECT"') && src.includes('t.tagName === "TEXTAREA"') && src.includes("t.isContentEditable"));
+check("modifier chords never fire hotkeys", src.includes("if (ev.ctrlKey || ev.metaKey || ev.altKey) return;"));
+// History removal is Delete-only (Backspace must stay text editing).
+check("history Delete-only removal", src.includes('} else if (ev.key === "Delete" && combo.activeIndex >= 0) {') && !src.includes('ev.key === "Backspace") && combo.activeIndex'));
+// Dead code gone: single KEY_SYSTEM_ERROR handling, single DASH route check.
+check("no duplicate KEY_SYSTEM_ERROR handling", src.split("Hls.ErrorTypes.KEY_SYSTEM_ERROR").length === 2);
+check("dash routing single isDashUrl call", src.includes("if (isDashUrl(url, entry)) {") && !src.includes("isDashUrl(url, entry) || (entry.kodi"));
+// Playback lifecycle + resume must NOT sit behind the Media Session
+// guard: Safari/Firefox lack navigator.mediaSession and would lose the
+// stall watchdog, wake lock, position saving and resume entirely.
+const pbStart = src.indexOf("function setupPlaybackEvents()");
+const msStart = src.indexOf("function setupMediaSession()");
+const stepStart = src.indexOf("function step(dir, opts)");
+check("setupPlaybackEvents exists before setupMediaSession", pbStart >= 0 && msStart > pbStart && stepStart > msStart);
+const pbBody = src.slice(pbStart, msStart);
+const msBody = src.slice(msStart, stepStart);
+check("watchdog + wake lock outside mediaSession guard", pbBody.includes("startWatchdog();") && pbBody.includes("acquireWakeLock();") && !msBody.includes("startWatchdog") && !msBody.includes("acquireWakeLock"));
+check("resume wiring outside mediaSession guard", pbBody.includes("maybeResumePosition") && pbBody.includes("saveLastPosition(els.video.currentTime, els.video.duration);") && pbBody.includes("clearLastPositionForCurrent") && !msBody.includes("maybeResumePosition") && !msBody.includes("saveLastPosition"));
+check("boot calls setupPlaybackEvents", src.includes("setupPlaybackEvents();\nsetupMediaSession();"));
+
+// ---- DOM-stub boot smoke: run the whole app top-level headlessly, once
+// in a Safari/Firefox-class browser (no navigator.mediaSession) and once
+// in a Chrome-class one. Catches boot-time ReferenceErrors/typos that no
+// source-level check can, and behaviorally proves resume works without
+// the Media Session API. ----
+function stubEl(tag) {
+  const elx = {
+    tagName: String(tag || "div").toUpperCase(),
+    id: "", value: "", textContent: "", innerHTML: "", hidden: false, disabled: false,
+    checked: false, volume: 0.7, muted: false, paused: true, currentTime: 0, duration: NaN,
+    readyState: 0, style: {}, dataset: {}, files: [], options: [], selectedOptions: [],
+    scrollTop: 0, scrollHeight: 0,
+    classList: {
+      _s: new Set(),
+      toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); return f; },
+      add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); }
+    },
+    _ls: {},
+    addEventListener(type, fn) { (this._ls[type] || (this._ls[type] = [])).push(fn); },
+    removeEventListener() {}, dispatchEvent() { return true; },
+    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
+    appendChild() {}, remove() {}, focus() {}, blur() {}, click() {},
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    closest() { return null; }, replaceWith() {}, insertAdjacentHTML() {},
+    getBoundingClientRect() { return { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; },
+    scrollIntoView() {}, play() { return Promise.resolve(); }, pause() {},
+    canPlayType() { return ""; }, load() {},
+    requestPictureInPicture() { return Promise.reject(new Error("stub")); }
+  };
+  return elx;
+}
+function fireStub(elx, type) {
+  const ev = { type, target: elx, preventDefault() {}, stopPropagation() {} };
+  for (const fn of (elx._ls[type] || [])) fn(ev);
+}
+function makeSandbox(withMediaSession) {
+  const store = new Map();
+  const byId = new Map();
+  const document = {
+    getElementById(id) {
+      if (!byId.has(id)) {
+        const elx = stubEl(id === "player" ? "video" : id.includes("input") ? "input" : id.includes("area") ? "textarea" : "div");
+        elx.id = id;
+        byId.set(id, elx);
+      }
+      return byId.get(id);
+    },
+    addEventListener() {}, removeEventListener() {},
+    documentElement: stubEl("html"),
+    body: stubEl("body"),
+    createElement(tag) { return stubEl(tag); },
+    activeElement: null,
+    visibilityState: "visible",
+    hidden: false,
+    pictureInPictureEnabled: false,
+    pictureInPictureElement: null,
+    exitPictureInPicture() { return Promise.resolve(); },
+    fullscreenElement: null,
+    exitFullscreen() { return Promise.resolve(); },
+    confirm() { return false; }
+  };
+  const nav = { userAgent: "Mozilla/5.0 (Node DOM stub)", language: "en" };
+  if (withMediaSession) {
+    nav.mediaSession = { metadata: null, playbackState: "none", _actions: {}, setActionHandler(a, h) { this._actions[a] = h; }, setPositionState() {} };
+  }
+  const win = {
+    addEventListener() {},
+    matchMedia() { return { matches: false, addEventListener() {}, addListener() {} }; },
+    isSecureContext: false,
+    confirm() { return false; }
+  };
+  const loc = { protocol: "https:", pathname: "/" };
+  const lsStub = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const fn = new Function("window", "document", "navigator", "location", "localStorage", "sessionStorage", "requestAnimationFrame",
+    src + '\n;return { state, els, setStatus, stopWatchdog, toggleMute, applyVolume, flushLastPosition };');
+  const api = fn(win, document, nav, loc, lsStub, lsStub, () => 0);
+  return { api, nav, store };
+}
+let sbNoMs = null, sbNoMsErr = null;
+try { sbNoMs = makeSandbox(false); } catch (e) { sbNoMsErr = e; }
+if (sbNoMsErr) console.log("DOM-stub boot error (no Media Session):", sbNoMsErr && sbNoMsErr.stack || sbNoMsErr);
+check("DOM-stub boot runs clean without Media Session", !sbNoMsErr && !!sbNoMs);
+if (sbNoMs) {
+  const api = sbNoMs.api, store = sbNoMs.store;
+  check("boot smoke: state initialized", api.state && api.state.current === -1 && Array.isArray(api.state.entries));
+  // Behavioral proof: breadcrumb + resume + ended-clear work without the API.
+  api.state.entries = [{ name: "VOD", url: "https://x/vod.m3u8", group: "", logo: "", tvgId: "", duration: "600" }];
+  api.state.current = 0;
+  const v = api.els.video;
+  v.currentTime = 120; v.duration = 600;
+  fireStub(v, "timeupdate");
+  const savedPos = JSON.parse(store.get("m3u-last-position") || "null");
+  check("timeupdate saves position without Media Session", savedPos && savedPos.url === "https://x/vod.m3u8" && savedPos.pos === 120);
+  v.currentTime = 0;
+  api.state._pendingResume = { url: "https://x/vod.m3u8", pos: 120 };
+  fireStub(v, "loadedmetadata");
+  check("loadedmetadata seeks resume without Media Session", v.currentTime === 120);
+  api.setStatus(""); // cancel the transient status timer so the suite exits fast
+  fireStub(v, "ended");
+  check("ended clears position without Media Session", store.get("m3u-last-position") === "");
+  api.stopWatchdog();
+}
+let sbMs = null, sbMsErr = null;
+try { sbMs = makeSandbox(true); } catch (e) { sbMsErr = e; }
+if (sbMsErr) console.log("DOM-stub boot error (with Media Session):", sbMsErr && sbMsErr.stack || sbMsErr);
+check("DOM-stub boot runs clean with Media Session", !sbMsErr && !!sbMs);
+if (sbMs) {
+  const ms = sbMs.nav.mediaSession;
+  check("mediaSession action handlers registered", ms && typeof ms._actions.play === "function" && typeof ms._actions.nexttrack === "function" && ms._actions.seekbackward === null);
+}
 
 console.log(`parse: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

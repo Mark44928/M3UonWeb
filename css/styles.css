@@ -170,6 +170,8 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 @media(pointer:coarse) and (min-width:600px){button{min-height:52px;padding:.7rem 1.1rem}select{min-height:52px}input[type=text],input[type=url],textarea{min-height:52px;font-size:1rem}.chan{min-height:52px}}
 @media(pointer:coarse){button{min-height:44px}select{min-height:44px}input[type=text],input[type=url]{min-height:44px}.chan{min-height:44px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Visually-hidden live regions (screen-reader track-change announcements). */
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* Playlist-history dropdowns (search bar + URL bar comboboxes).
    The old sidebar history block is gone; .hist-rm is kept for the
    More-panel/help close buttons that reuse the class. */

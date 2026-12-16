@@ -20,9 +20,12 @@ function parseM3U(text, base) {
     const line = raw.replace(/^\uFEFF+/, "").trim();
     if (!line) continue;
     if (/^#EXTINF:/i.test(line)) {
+      // pendingVlc/pendingKodi deliberately survive the tag: some
+      // generators emit #EXTVLCOPT/#KODIPROP above the EXTINF, and
+      // they belong to the entry the URL line is about to push. They
+      // are cleared after each URL, so they still can't leak across
+      // entries.
       meta = parseExtinf(line);
-      pendingVlc = null;
-      pendingKodi = null;
     } else if (/^#EXTGRP:/i.test(line)) {
       pendingGroup = line.slice(line.indexOf(":") + 1).trim();
     } else if (/^#EXTVLCOPT:/i.test(line)) {
@@ -37,8 +40,8 @@ function parseM3U(text, base) {
       if (eq > 0) pendingKodi[body.slice(0, eq).trim().toLowerCase()] = body.slice(eq + 1).trim();
     } else if (line.startsWith("#") || line.startsWith(";")) {
       // comments and other tags ignored (KODI/EXTVLCOPT between EXTINF and
-      // the URL line must not clear meta, so only #-lines fall here and
-      // meta/pending* survive except on the next EXTINF or URL)
+      // the URL line must not clear meta, so only #-lines fall here;
+      // meta/pending* are cleared once the URL line pushes an entry)
     } else {
       const url = resolveUrl(line, base);
       if (!/^https?:\/\//i.test(url)) continue;
@@ -53,6 +56,9 @@ function parseM3U(text, base) {
         kodi: pendingKodi || null
       });
       meta = null;
+      // #EXTGRP belongs to one entry only (the spec's "next URL");
+      // clearing it here stops it leaking into later group-less rows.
+      pendingGroup = "";
       pendingVlc = null;
       pendingKodi = null;
     }
@@ -169,10 +175,11 @@ function exportM3U(entries) {
     const name = String(e.name || "").replace(/[\r\n]+/g, " ");
     const url = String(e.url || "").replace(/[\r\n]+/g, "");
     lines.push(`#EXTINF:${dur}${attrs.length ? " " + attrs.join(" ") : ""},${name}`);
-    if (e.vlc && (e.vlc["http-user-agent"] || e.vlc["http-referrer"])) {
-      if (e.vlc["http-user-agent"]) lines.push(`#EXTVLCOPT:http-user-agent=${sanitizeM3UValue(e.vlc["http-user-agent"])}`);
-      if (e.vlc["http-referrer"]) lines.push(`#EXTVLCOPT:http-referrer=${sanitizeM3UValue(e.vlc["http-referrer"])}`);
-    }
+    // Round-trip every parsed option: dropping #KODIPROP (e.g. the DASH
+    // manifest_type marker) or non-UA/referrer #EXTVLCOPT would silently
+    // change routing when the export is re-imported.
+    if (e.vlc) for (const [k, v] of Object.entries(e.vlc)) lines.push(`#EXTVLCOPT:${k}=${sanitizeM3UValue(v)}`);
+    if (e.kodi) for (const [k, v] of Object.entries(e.kodi)) lines.push(`#KODIPROP:${k}=${sanitizeM3UValue(v)}`);
     lines.push(url);
   }
   return lines.join("\n") + "\n";
@@ -223,6 +230,33 @@ function qualitySelection(pin, manual, playingIndex) {
 
 function qualityOptionLabel(level, playingIndex) {
   return level.height ? `${level.height}p` : (level.bitrate ? Math.round(level.bitrate / 1000) + " kbps" : "Level " + (playingIndex + 1));
+}
+
+// ---------- playback time / resume helpers (pure) ----------
+
+function formatClock(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(sec).padStart(2, "0");
+}
+
+// VOD resume sanity. Positions below the floor are "just opened" noise,
+// positions inside the end margin are effectively finished. Live (Infinity)
+// and unknown (NaN) durations never resume. Returns the seek target or -1.
+function resumeTargetFor(savedPos, duration) {
+  const pos = Number(savedPos);
+  if (!isFinite(pos) || pos < 5) return -1;
+  if (!isFinite(duration) || !(duration > 0)) return -1;
+  if (pos >= duration - 10) return -1;
+  return pos;
+}
+
+// Only finite VOD positions are worth persisting; the end margin keeps a
+// finished stream from resurrecting its last seconds as a resume point.
+function shouldSavePosition(pos, duration) {
+  const p = Number(pos);
+  if (!isFinite(p) || p <= 0) return false;
+  return isFinite(duration) && duration > 0 && p < duration - 5;
 }
 
 // ---------- safe storage (file:// on Android Chrome has an opaque origin;
@@ -320,6 +354,8 @@ const state = {
   _chainWasUser: false,
   _triedProxy: false,
   _favOnly: false,
+  _pendingResume: null,
+  _posSaveAt: 0,
   _recoverAt: 0,
   _netRetryAt: 0,
   _recoverCount: 0,
@@ -345,6 +381,8 @@ const els = {
   nextBtn: el("next"),
   shuffleBtn: el("shuffle"),
   favBtn: el("fav-btn"),
+  muteBtn: el("mute-btn"),
+  nowAnnounce: el("now-announce"),
   status: el("status"),
   count: el("count"),
   urlInput: el("url-input"),
@@ -601,7 +639,8 @@ function wireHistoryCombo(input, list) {
     } else if (ev.key === "Escape") {
       ev.preventDefault();
       closeHistoryCombo(combo);
-    } else if ((ev.key === "Delete" || ev.key === "Backspace") && combo.activeIndex >= 0 && ev.key === "Delete") {
+    } else if (ev.key === "Delete" && combo.activeIndex >= 0) {
+      // Delete-only on purpose: Backspace must stay text editing in the input.
       ev.preventDefault();
       const h = (combo.items || [])[combo.activeIndex];
       if (h) removeFetchHistory(h.url);
@@ -785,6 +824,19 @@ function syncExternalBtn(entry) {
   }
 }
 
+// Screen-reader announcement of track changes. The visible #status line
+// is error-focused; this polite live region carries channel changes.
+// Text-diffed so re-renders of the same channel don't re-announce.
+function announceNow(e) {
+  const host = els.nowAnnounce;
+  if (!host) return;
+  // Clearing (not "Nothing playing") on boot/stop: an empty live region
+  // stays silent, so a fresh load never announces into the void.
+  if (!e) { host.textContent = ""; return; }
+  const msg = "Now playing " + e.name + (e.group ? ", in " + e.group : "");
+  if (host.textContent !== msg) host.textContent = msg;
+}
+
 function renderNow() {
   const e = state.entries[state.current];
   if (!e) {
@@ -795,15 +847,17 @@ function renderNow() {
     if (els.shareBtn) els.shareBtn.disabled = true;
     syncExternalBtn(null);
     if (els.railNow) els.railNow.textContent = "";
-  if (els.sheetNow) els.sheetNow.textContent = "Nothing playing";
-  if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = "";
-  return;
+    announceNow(null);
+    if (els.sheetNow) els.sheetNow.textContent = "Nothing playing";
+    if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = "";
+    return;
   }
   if (els.railNow) els.railNow.textContent = e.name;
   if (els.sheetNow) els.sheetNow.textContent = e.name;
   if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = state.showLogos ? logoHtml(e, "logo-sm") : `<span class="logo logo-sm ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
   els.nowTitle.textContent = e.name;
   els.nowMeta.textContent = e.group ? `${e.group} · ${e.url}` : e.url;
+  announceNow(e);
   els.favBtn.disabled = false;
   els.favBtn.textContent = state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite";
   els.favBtn.classList.toggle("on", state.favorites.has(keyOf(e)));
@@ -1234,6 +1288,7 @@ function retryWithProxy(entry) {
 }
 
 function play(entry, idx, urlOverride) {
+  flushLastPosition();
   state.current = idx;
   if (!urlOverride) saveLastChannel(entry);
   // Generation token: every play() invalidates callbacks (play()
@@ -1249,7 +1304,7 @@ function play(entry, idx, urlOverride) {
   if (entry.vlc && (entry.vlc["http-user-agent"] || entry.vlc["http-referrer"])) {
     setStatus("This stream needs a custom User-Agent/Referer — a browser player cannot send those, so it will likely fail. Direct playback only.");
   }
-  if (isDashUrl(url, entry) || (entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || ""))) {
+  if (isDashUrl(url, entry)) {
     playDash(entry, url);
     els.stage.classList.add("playing");
     renderList();
@@ -1397,10 +1452,6 @@ function play(entry, idx, urlOverride) {
         }
         if (retryWithProxy(entry)) return;
         failCurrent("Stream unreachable: " + (details || "network error"));
-        return;
-      }
-      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR) {
-        failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
       failCurrent("Stream error: " + (details || "fatal"));
@@ -1610,6 +1661,37 @@ function updateMediaPositionState() {
   try { navigator.mediaSession.setPositionState({ duration: d, position: pos, playbackRate: rate }); } catch (e) { /* ignore */ }
 }
 
+// Playback lifecycle side effects that need NO Media Session API: stall
+// watchdog, wake lock, recovery counters, and the VOD position
+// breadcrumb/resume. Safari and Firefox have no navigator.mediaSession;
+// keeping these behind that guard stranded them without stall recovery,
+// wake lock, or resume.
+function setupPlaybackEvents() {
+  els.video.addEventListener("playing", () => {
+    state._recoverCount = 0;
+    state._stallRecoveries = 0;
+    // Real progress also satisfies the fail-idempotency guard
+    // conceptually; a fresh playing event re-arms the watchdog.
+    startWatchdog();
+    acquireWakeLock();
+  });
+  els.video.addEventListener("pause", () => { releaseWakeLock(); });
+  els.video.addEventListener("loadedmetadata", maybeResumePosition);
+  els.video.addEventListener("durationchange", maybeResumePosition);
+  els.video.addEventListener("timeupdate", () => {
+    // Throttle: position-state writes are cheap but timeupdate is ~4Hz.
+    const now = Date.now();
+    if (!state._posStateAt || now - state._posStateAt >= 1000) {
+      state._posStateAt = now;
+      updateMediaPositionState();
+    }
+    // VOD resume breadcrumb (self-throttled to 5s; live never qualifies).
+    saveLastPosition(els.video.currentTime, els.video.duration);
+  });
+  // A finished stream must not resurrect its end as a resume point.
+  els.video.addEventListener("ended", clearLastPositionForCurrent);
+}
+
 function setupMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const handlers = [
@@ -1629,28 +1711,13 @@ function setupMediaSession() {
   }
   els.video.addEventListener("playing", () => {
     navigator.mediaSession.playbackState = "playing";
-    state._recoverCount = 0;
-    state._stallRecoveries = 0;
-    // Real progress also satisfies the fail-idempotency guard
-    // conceptually; a fresh playing event re-arms the watchdog.
-    startWatchdog();
-    acquireWakeLock();
     updateMediaPositionState();
   });
   els.video.addEventListener("pause", () => {
     navigator.mediaSession.playbackState = "paused";
-    releaseWakeLock();
     updateMediaPositionState();
   });
   els.video.addEventListener("loadedmetadata", updateMediaPositionState);
-  els.video.addEventListener("timeupdate", () => {
-    // Throttle: position-state writes are cheap but timeupdate is ~4Hz.
-    const now = Date.now();
-    if (!state._posStateAt || now - state._posStateAt >= 1000) {
-      state._posStateAt = now;
-      updateMediaPositionState();
-    }
-  });
 }
 
 function step(dir, opts) {
@@ -1746,6 +1813,60 @@ function saveLastChannel(entry) {
   storageSet("m3u-last-channel", JSON.stringify({ url: entry.url, name: entry.name || "", group: entry.group || "" }));
 }
 
+// VOD resume position: {url, pos} of the channel last played, written
+// throttled during playback and flushed at the moments a position can
+// still change (channel switch, tab hide). Keyed by stream URL so a
+// resume only seeks when the same channel comes back.
+function saveLastPositionFor(entry, pos, duration, force) {
+  if (!entry || !entry.url || !shouldSavePosition(pos, duration)) return;
+  const now = Date.now();
+  if (!force && state._posSaveAt && now - state._posSaveAt < 5000) return;
+  state._posSaveAt = now;
+  storageSet("m3u-last-position", JSON.stringify({ url: entry.url, pos: Math.floor(Number(pos)) }));
+}
+
+function saveLastPosition(pos, duration, force) {
+  saveLastPositionFor(state.entries[state.current], pos, duration, force);
+}
+
+// Flush the outgoing channel's true position. Called from play() BEFORE
+// state.current moves and while the old stream is still attached: the
+// teardown pause event is queued asynchronously and cannot be attributed
+// to the old entry reliably, so the switch moment does the saving.
+function flushLastPosition() {
+  const e = state.entries[state.current];
+  if (!e) return;
+  try { saveLastPositionFor(e, els.video.currentTime, els.video.duration, true); } catch (err) { /* teardown in progress */ }
+}
+
+function clearLastPositionForCurrent() {
+  const saved = parseJsonSafe(storageGet("m3u-last-position", ""), null);
+  const e = state.entries[state.current];
+  if (saved && e && saved.url === e.url) storageSet("m3u-last-position", "");
+}
+
+// Seek the restored channel back to its saved position once metadata
+// knows the duration. URL-guarded: a pending resume from a previous
+// playlist/channel never seeks a different stream.
+function maybeResumePosition() {
+  const p = state._pendingResume;
+  if (!p) return;
+  const e = state.entries[state.current];
+  if (!e || e.url !== p.url) { state._pendingResume = null; return; }
+  const d = els.video.duration;
+  // Duration can land after loadedmetadata (hls.js/dash.js apply it
+  // from the manifest): stay pending until durationchange resolves it.
+  if (!isFinite(d) || !(d > 0)) return;
+  const target = resumeTargetFor(p.pos, d);
+  state._pendingResume = null;
+  if (target > 0) {
+    try {
+      els.video.currentTime = target;
+      setStatus("Resuming “" + e.name + "” from " + formatClock(target));
+    } catch (err) { /* seek rejected before data is ready: start over */ }
+  }
+}
+
 function loadEntries(entries, label, opts) {
   // New playlist supersedes any in-flight URL fetch and any pending
   // auto-skip from the old list.
@@ -1755,6 +1876,7 @@ function loadEntries(entries, label, opts) {
   state.entries = entries;
   state._skipChain = 0;
   state.current = -1;
+  state._pendingResume = null;
   state.filterGroup = "";
   state.filterText = "";
   state._favOnly = false;
@@ -1783,7 +1905,15 @@ function loadEntries(entries, label, opts) {
       const last = parseJsonSafe(storageGet("m3u-last-channel", ""), null);
       if (last && last.url) {
         const found = entries.findIndex((e) => e.url === last.url);
-        if (found >= 0) startIdx = found;
+        if (found >= 0) {
+          startIdx = found;
+          // Same stream also carries a saved VOD position: queue the
+          // seek for loadedmetadata (duration is unknown until then).
+          const pos = parseJsonSafe(storageGet("m3u-last-position", ""), null);
+          if (pos && pos.url === entries[startIdx].url && Number(pos.pos) > 0) {
+            state._pendingResume = { url: entries[startIdx].url, pos: Number(pos.pos) };
+          }
+        }
       }
     }
     playIndex(startIdx, true);
@@ -1877,10 +2007,13 @@ async function loadFromUrl(url) {
 
 // First real tap/click anywhere: unmute a video that fell back to muted
 // playback (autoplay policy). Explicitly toggling the video's own mute
-// control afterwards is left to the native controls.
-document.addEventListener("pointerdown", () => {
+// control afterwards is left to the native controls. The mute button is
+// excluded: its own handler owns that gesture (otherwise this fires
+// first and double-toggles the button's intent).
+document.addEventListener("pointerdown", (ev) => {
   state.interacted = true;
-  if (els.video.muted && !els.video.paused && !state.muted) {
+  const onMuteBtn = !!(ev.target && ev.target.closest && ev.target.closest("#mute-btn"));
+  if (els.video.muted && !els.video.paused && !state.muted && !onMuteBtn) {
     els.video.muted = false;
     if (els.status.textContent === "Tap anywhere to unmute") setStatus("");
   }
@@ -2036,21 +2169,45 @@ async function shareCurrent() {
   }
 }
 
-function applyVolume(v) {
+function applyVolume(v, keepMuted) {
   const vol = Math.min(1, Math.max(0, Number(v)));
   if (!isFinite(vol)) return;
   state.volume = vol;
   els.video.volume = vol;
-  if (vol > 0) {
+  if (vol > 0 && !keepMuted) {
     // Volume implies audible: clear both element mute and the saved
-    // mute preference so restart does not resurrect silence.
+    // mute preference so restart does not resurrect silence. The boot
+    // restore passes keepMuted so a persisted mute survives reload.
     els.video.muted = false;
     if (state.muted) { state.muted = false; persistMutedPref(); }
   }
   storageSet("m3u-volume", String(vol));
   const slider = document.getElementById("more-volume");
   if (slider && document.activeElement !== slider) slider.value = String(Math.round(vol * 100));
+  syncMuteBtn();
 }
+
+function toggleMute() {
+  // The element can be muted by the autoplay fallback without state.muted;
+  // one button/keys action reconciles both and persists the explicit choice.
+  const next = !(els.video.muted || state.muted);
+  state.muted = next;
+  els.video.muted = next;
+  persistMutedPref();
+  syncMuteBtn();
+  setStatus(next ? "Muted" : "Unmuted");
+}
+
+function syncMuteBtn() {
+  if (!els.muteBtn) return;
+  const m = !!(els.video.muted || state.muted);
+  els.muteBtn.textContent = m ? "🔇 Muted" : "🔊 Sound";
+  els.muteBtn.setAttribute("aria-pressed", m ? "true" : "false");
+  els.muteBtn.setAttribute("aria-label", m ? "Unmute" : "Mute");
+  els.muteBtn.classList.toggle("on", m);
+}
+if (els.muteBtn) els.muteBtn.addEventListener("click", toggleMute);
+els.video.addEventListener("volumechange", syncMuteBtn);
 
 function adjustVolume(delta) {
   const cur = isFinite(els.video.volume) ? els.video.volume : (isFinite(state.volume) ? state.volume : 0.7);
@@ -2272,11 +2429,19 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.key === "Escape" && state.sidebarOverlayOpen) { setSidebarOverlay(false); return; }
+  // OS/browser chords (Ctrl+F, Alt+Left, Cmd+M…) stay theirs: modifier
+  // combos must never double as app hotkeys.
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const t = ev.target;
-  if (t === els.search || t === els.urlInput || t === el("paste-area")) return;
-  if (t && typeof t === "object" && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  // Every form control keeps its own keys: typing (search/URL/paste),
+  // select navigation, and range-slider arrows must not double-fire
+  // app hotkeys (ArrowUp on the volume slider used to move it twice,
+  // and ←/→ zapped channels while the slider had focus).
+  if (t && typeof t === "object" && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
   if (ev.key === "ArrowRight") { state._skipChain = 0; step(1); }
   else if (ev.key === "ArrowLeft") { state._skipChain = 0; step(-1); }
+  else if (ev.key === "j" || ev.key === "J") { state._skipChain = 0; step(1); }
+  else if (ev.key === "k" || ev.key === "K") { state._skipChain = 0; step(-1); }
   else if (ev.key === " ") {
     ev.preventDefault();
     if (els.video.paused) attemptPlay(); else els.video.pause();
@@ -2284,10 +2449,7 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "ArrowUp") { ev.preventDefault(); adjustVolume(0.05); }
   else if (ev.key === "ArrowDown") { ev.preventDefault(); adjustVolume(-0.05); }
   else if (ev.key === "m" || ev.key === "M") {
-    state.muted = !state.muted;
-    els.video.muted = state.muted;
-    persistMutedPref();
-    setStatus(els.video.muted ? "Muted" : "Unmuted");
+    toggleMute();
   }
   else if (ev.key === "f" || ev.key === "F") toggleFullscreenSafe();
   else if (ev.key === "p" || ev.key === "P") togglePipSafe();
@@ -2480,26 +2642,26 @@ els.video.addEventListener("playing", syncPipButton);
 els.video.addEventListener("emptied", syncPipButton);
 syncPipButton();
 
-let exportUrl = null;
 if (els.exportBtn) els.exportBtn.addEventListener("click", () => {
   if (!state.entries.length) { setStatus("No playlist loaded to export"); return; }
   const blob = new Blob([exportM3U(state.entries)], { type: "audio/x-mpegurl" });
   const a = document.createElement("a");
   const url = URL.createObjectURL(blob);
-  exportUrl = url;
   a.href = url;
   a.download = "playlist.m3u";
   a.click();
-  // Revoke after the click has had time to start the download; a
-  // second export revokes the previous URL immediately.
-  setTimeout(() => { if (exportUrl === url) { URL.revokeObjectURL(url); exportUrl = null; } }, 2000);
+  // Revoke after the click has had time to start the download. Each
+  // export reclaims exactly its own URL — the old shared guard skipped
+  // the previous export's revoke whenever a second one landed within
+  // 2s, leaking its blob.
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 });
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !els.video.paused && !els.video.ended) acquireWakeLock();
 });
 
-window.addEventListener("pagehide", () => { releaseWakeLock(); });
+window.addEventListener("pagehide", () => { flushLastPosition(); releaseWakeLock(); });
 
 // History dropdown on the playlist URL bar only. Channel search
 // stays a plain live filter above.
@@ -2517,7 +2679,7 @@ function setHelpOpen(open) {
   if (els.helpPanel) {
     els.helpPanel.hidden = !open;
     if (open) els.helpPanel.innerHTML = `<div class="more-head"><strong>Keyboard &amp; gestures</strong><button type="button" class="hist-rm" id="help-close" aria-label="Close help">×</button></div>`
-      + `<p class="more-note">Space play/pause · ←/→ previous/next channel · ↑/↓ volume · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
+      + `<p class="more-note">Space play/pause · ←/→ or J/K previous/next channel · ↑/↓ volume · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
       + `<p class="more-note">On the video: tap play/pause, swipe left/right changes channel, swipe up/down volume, long-press zooms to fill. Swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Gestures can be turned off in More options.</p>`;
   }
 }
@@ -2767,6 +2929,7 @@ if (window.matchMedia) {
   }
 }
 
+setupPlaybackEvents();
 setupMediaSession();
 // Restore every persisted toggle/option exactly as last left, and
 // sync its visible control state (class, pressed, label, select).
@@ -2779,8 +2942,9 @@ if (els.proxyBtn) {
 }
 applyViewMode(state.viewMode);
 if (els.sortSel) els.sortSel.value = state.sortMode;
-applyVolume(state.volume);
+applyVolume(state.volume, true);
 els.video.muted = state.muted;
+syncMuteBtn();
 applySidebarHidden(state.sidebarHidden, { silent: true });
 renderGroups();
 renderList();

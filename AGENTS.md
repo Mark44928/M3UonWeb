@@ -19,7 +19,8 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 - Playback invariants: direct first, then proxy walk (cors.dev → allorigins raw); HLS segments rewrite through a custom loader, DASH segments through `addRequestInterceptor` registered **before** `initialize()`. Every async callback is generation-guarded (`state._gen`). `failCurrent` is idempotent per generation. Quality pin is `manualLevel`, never `currentLevel`.
 - Persistence: every toggle/option round-trips through `m3u-*` localStorage keys and syncs its visible control on boot (`syncShuffleBtn`, `syncAutoskipBtn`, proxy sync block). Theme/view/sidebar also restore pre-paint from the `<head>` script. New settings need read-at-boot + write-on-change + boot sync, or they reset to defaults.
 - Channel search is a plain live filter. Playlist history (recent URLs) lives only on the header URL bar combobox. There is no sidebar history block and no Recent-channels strip — do not re-add either.
-- Bump `CACHE_NAME` in `sw.js` on every shell change (currently `m3uonweb-v20`), or returning devices keep serving the stale shell.
+- VOD resume: playback position persists per stream URL (`m3u-last-position`; 5s-throttled timeupdate writes, forced flush in `play()` before `state.current` moves and on pagehide). The seek happens only in `maybeResumePosition` (loadedmetadata/durationchange, URL-guarded, finite duration only — live never resumes); `ended` clears it. Never seek on a guessed duration. Position persistence + stall watchdog + wake lock live in `setupPlaybackEvents` and must stay OUTSIDE the `setupMediaSession` guard (Safari/Firefox lack `navigator.mediaSession`).
+- Bump `CACHE_NAME` in `sw.js` on every shell change (currently `m3uonweb-v29`), or returning devices keep serving the stale shell.
 
 ## Tasks
 
@@ -29,6 +30,6 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 
 ## Verification
 
-- `make check` — `node --check` (app + SW), manifest JSON, inline CSS/JS sync assertions, `tests/check_themes.py`, `node tests/test_parse.mjs` (240+ assertions).
+- `make check` — `node --check` (app + SW), manifest JSON, inline CSS/JS sync assertions, `tests/check_themes.py`, `node tests/test_parse.mjs` (300+ assertions).
 - `make sync-size` / `make sync-js` — re-inline `css/styles.css` / `js/app.js` into `index.html`.
-- Manual smoke test in browser: load the Sample playlist, zap a few channels, press F for fullscreen, open More and switch quality/audio, hide/show sidebar (Ctrl+B), restart and confirm settings + last playlist/channel resume.
+- Manual smoke test in browser: load the Sample playlist, zap a few channels, press F for fullscreen, open More and switch quality/audio, hide/show sidebar (Ctrl+B), restart and confirm settings + last playlist/channel (and VOD position) resume.

@@ -45,7 +45,7 @@ played entirely on the user's device.
 
    ```bash
    make sync
-   make check   # syntax + manifest + inline-sync + theme drift + 240 tests
+   make check   # syntax + manifest + inline-sync + theme drift + 327 tests
    ```
 
 5. Smoke-test in a browser: load the Sample playlist, zap channels,

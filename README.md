@@ -16,14 +16,14 @@ Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `
 ## Features
 
 - Load playlists four ways: file picker, drag & drop, clipboard paste, or URL fetch
-- Full `#EXTINF` parsing: channel name, `group-title`, `tvg-logo`, `tvg-id`
+- Full `#EXTINF` parsing: channel name (with `tvg-name` fallback), `group-title`, `tvg-logo`, `tvg-id`; `#EXTVLCOPT`/`#KODIPROP` options and `#EXTGRP` handled wherever they appear around the tag
 - Grouped channel list with collapsible categories (collapsed by default, remembered per group), search and group filter, logos with initials fallback, favorites (★ persisted in `localStorage`), and hide channel/group from the ⋮ More panel
 - Recent playlists in the URL bar dropdown (focus or type to filter, ↑/↓ + Enter, × per item, Clear all) — channel search stays a plain live filter with a clear button
 - Playback: native HLS where available (Safari), hls.js otherwise; **DASH (`.mpd`) via dash.js**; direct files (`.ts`, `.mp4`) play natively
 - Resilient playback: codec-probed rendition start, hls.js media-error recovery and level step-down, DASH error handling by code, 12s stall watchdog with recovery ladder, proxy walk for blocked streams (manifest + segments), and **auto-skip** of dead channels (toggleable, bounded to one pass)
-- Android-friendly: Media Session (notification + headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted-autoplay fallback with tap-to-unmute, swipe gestures (channel/volume/double-tap), hideable sidebar (rail on desktop, drawer/sheet on phones and tablets)
-- Prev / next / shuffle, keyboard: `Space` play-pause, `←`/`→` step, `M` mute, `F` fullscreen, `P` PiP, `Ctrl/Cmd+B` sidebar, `?` help
-- **Everything persists across restarts**: theme, view (grid/list), sort, sidebar, logos, gestures, proxy, auto-skip, shuffle, volume/mute, favorites, hidden/collapsed groups, playlist history — and the last fetched playlist reloads automatically, resuming its last channel
+- Android-friendly: Media Session (notification + headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted-autoplay fallback with tap-to-unmute, swipe gestures (channel/volume/double-tap), hideable sidebar (rail on desktop, drawer/sheet on phones and tablets), screen-reader live announcements for channel changes
+- Prev / next / shuffle plus a visible mute toggle in the control bar; keyboard: `Space` play-pause, `←`/`→` or `J`/`K` step channels, `↑`/`↓` volume, `M` mute, `F` fullscreen, `P` PiP, `Ctrl/Cmd+B` sidebar, `?` help
+- **Everything persists across restarts**: theme, view (grid/list), sort, sidebar, logos, gestures, proxy, auto-skip, shuffle, volume/mute, favorites, hidden/collapsed groups, playlist history — and the last fetched playlist reloads automatically, resuming its last channel and (for VOD) the playback position
 - Five themes — Default, Greenit, Bluney, Yellen, Mono (persisted; guarded by a drift test like CalculaHTML)
 - Export the loaded playlist back to `.m3u`
 - Sample button loads two public single-rendition test streams so you can try it instantly
@@ -48,7 +48,7 @@ Or just open `index.html` directly — file loading and drag & drop work from `f
 ## Develop
 
 ```bash
-make check        # node --check + inline-sync assertions + theme drift + 240 tests
+make check        # node --check + inline-sync assertions + theme drift + 327 tests
 make sync         # re-inline css/styles.css and js/app.js into index.html
 make sync-js      # only the JS half
 make sync-size    # only the CSS half
