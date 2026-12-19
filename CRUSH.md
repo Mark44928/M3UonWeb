@@ -7,7 +7,6 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 ## Termux Notes
 
 - Working dir: `~/repos/M3UonWeb` (/data/data/com.termux/files/home/repos/M3UonWeb)
-- Use `TMPDIR=/data/data/com.termux/files/usr/tmp` for any temp work.
 - No FHS paths, no sudo. Serve with `make start` (`python3 -m http.server 8080`).
 
 ## Conventions
