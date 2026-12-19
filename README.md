@@ -4,7 +4,7 @@
 
 **Play M3U / M3U8 playlists on the web — open a file, drag & drop, paste, or fetch a URL. Nothing leaves your device.**
 
-Static, dependency-free PWA in the style of [CalculaHTML](../CalculaHTML): one `index.html` with inline CSS/JS (synced from `css/` and `js/`), a service worker for offline use, and HLS playback via hls.js from CDN when the browser lacks native HLS.
+Static PWA with a CDN-external hls.js fallback, in the style of [CalculaHTML](../CalculaHTML): one `index.html` with inline CSS/JS (synced from `css/` and `js/`), a service worker for offline use, and HLS playback via hls.js from CDN when the browser lacks native HLS.
 
 <!-- screenshots -->
 
@@ -58,7 +58,7 @@ make sync-size    # only the CSS half
 
 ## More from Mark44928
 
-Built by [Mark44928](https://github.com/Mark44928) — dependency-free Termux + Linux tools, games, calculators, themes and offline-first web PWAs.
+Built by [Mark44928](https://github.com/Mark44928) — mostly small tools for Termux and Linux; a few TUIs lean on FTXUI or Textual.
 
 - [GitHub profile](https://github.com/Mark44928)
 - [Project hub](https://mark44928.github.io/Mark44928/)
