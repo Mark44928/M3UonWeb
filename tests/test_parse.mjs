@@ -165,7 +165,8 @@ check("proxy guard dropped for https CORS", !src.includes('if (!isMixedContent(e
 check("recent strip removed", !src.includes("function renderRecent") && !src.includes("pushRecent(entry)") && !readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="recent"'));
 check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxyFn("));
 check("mpegts.js pinned and wired", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("mpegts.js@1.8.0") && src.includes("playMpegts") && src.includes("isMpegtsUrl(url) || isFlvUrl(url)") && src.includes("mpegtsPlayer.destroy()"));
-check("native HLS policy prefers native only with ManagedMediaSource or without Hls", src.includes('"ManagedMediaSource" in window') && src.includes("useNativeHls") && src.includes("Hls.isSupported()"));
+check("native HLS restored for canPlayType browsers unless proxy needed", src.includes("useNativeHls") && src.includes("nativeHls && (!hlsOk || !proxyNeeded)") && src.includes("Hls.isSupported()"));
+check("DRM false-positive key-load errors retry proxy instead", src.includes("isKeyLoad") && src.includes("HLS key failed to load") && src.includes("WIDEVINE|FAIRPLAY|PLAYREADY|DRM"));
 check("hls/dash proxy rewrite covers https segments", src.includes("!isProxiedUrl(u)") && src.includes("activeProxyFor(entry, url)"));
 check("dash unsupported guard", src.includes("cannot play DASH (no MediaSource support)"));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
@@ -392,16 +393,17 @@ check("gesture continuous volume on move", src.includes("applyVolume(startVol - 
 check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
 check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
 check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
-check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
-check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+const swVer = Number((swSrc.match(/m3uonweb-v(\d+)/) || [, 0])[1]);
+check("sw cache bumped v23+", swVer >= 23);
+check("sw cache bumped v24+", swVer >= 24);
 check("browser channel note shown", src.includes("some channels may not work in a browser. If a channel didn't work, it might be a limitation of this web player or a broken channel.") && shellSrc.includes("limitation of this web player or a broken channel"));
-check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
-check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v25+", swVer >= 25);
+check("sw cache bumped v26+", swVer >= 26);
 check("seo json-ld present", shellSrc.includes("application/ld+json") && shellSrc.includes("WebApplication"));
-check("sw cache bumped v27", swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
-check("sw cache bumped v28", swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
-check("sw cache bumped v29", swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
-check("sw cache bumped v30", swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v27+", swVer >= 27);
+check("sw cache bumped v28+", swVer >= 28);
+check("sw cache bumped v29+", swVer >= 29);
+check("sw cache bumped v31", swVer >= 31);
 
 // ---- Mega overhaul: VOD resume position, mute button, j/k, live region, parser option order ----
 // Resume math is pure: exercise it directly.

@@ -1398,10 +1398,9 @@ function play(entry, idx, urlOverride) {
   }
   const isHls = isHlsUrl(url);
   const nativeHls = !!els.video.canPlayType("application/vnd.apple.mpegurl");
-  const hasManaged = typeof window !== "undefined" && "ManagedMediaSource" in window;
   const hlsOk = typeof Hls !== "undefined" && typeof Hls.isSupported === "function" && Hls.isSupported();
   const proxyNeeded = dashNeedsProxy(entry, url) || state._triedProxy;
-  const useNativeHls = isHls && nativeHls && (hasManaged || !hlsOk) && !(hlsOk && proxyNeeded);
+  const useNativeHls = isHls && nativeHls && (!hlsOk || !proxyNeeded);
   if (isHls && !useNativeHls && hlsOk) {
     // When the manifest came through a proxy (or the stream is
     // http/IP-literal on an https page), hls.js fetches child
@@ -1491,7 +1490,13 @@ function play(entry, idx, urlOverride) {
         failCurrent("No rendition this browser can decode");
         return;
       }
-      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_LOAD|EME|LICENSE|KEY_SYSTEM/i.test(details)) {
+      const isKeyLoad = /key.?load|key_?not_?found/i.test(details);
+      if (isKeyLoad) {
+        if (retryWithProxy(entry)) return;
+        failCurrent("HLS key failed to load (AES key blocked or unreachable)");
+        return;
+      }
+      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_SYSTEM|EME|LICENSE|WIDEVINE|FAIRPLAY|PLAYREADY|DRM/i.test(details)) {
         failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
