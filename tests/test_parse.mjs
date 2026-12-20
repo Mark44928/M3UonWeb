@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, proxyChain, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -119,6 +119,13 @@ check("dash non-mpd", isDashUrl("http://x/stream.m3u8") === false);
 check("proxy chain first is cors.dev", proxyChain("http://136.239.173.2:6610/a.mpd")[0].startsWith("https://proxy.cors.dev/http://136.239.173.2:6610/a.mpd"));
 check("proxy chain strips fragment", !proxyChain("https://x/a.m3u8?tok=1#frag")[0].includes("#frag"));
 check("proxy chain has no codetabs", proxyChain("https://x/a.m3u8").every((u) => !u.includes("codetabs")));
+check("proxy chain fallback is allorigins.win raw encoded", proxyChain("https://x/a.m3u8?tok=1")[1] === "https://api.allorigins.win/raw?url=" + encodeURIComponent("https://x/a.m3u8?tok=1"));
+check("proxy chain uses no dead allorigins.dev", proxyChain("https://x/a.m3u8").every((u) => !u.includes("allorigins.dev")));
+check("proxied url detector", isProxiedUrl("https://proxy.cors.dev/https://x/a.m3u8") && isProxiedUrl("https://api.allorigins.win/raw?url=https%3A%2F%2Fx") && !isProxiedUrl("https://x/a.m3u8"));
+check("proxied url format unwrap", isHlsUrl(proxyChain("https://x/a.m3u8?tok=1")[1]) && isMpegtsUrl(proxyChain("https://x/live.ts?tok=1")[1]));
+check("mpegts url detection", isMpegtsUrl("https://x/live.ts") && isMpegtsUrl("https://x/a.m2ts?token=1") && !isMpegtsUrl("https://x/a.m3u8"));
+check("flv url detection", isFlvUrl("https://x/a.flv") && !isFlvUrl("https://x/a.mp4"));
+check("direct media url detection", isDirectMediaUrl("https://x/a.mp4?x=1") && isDirectMediaUrl("https://x/a.mp3") && !isDirectMediaUrl("https://x/a.ts"));
 check("ip literal detected", isIpLiteralUrl("http://136.239.173.2:6610/a.mpd") === true);
 check("domain not ip literal", isIpLiteralUrl("https://example.com/a.m3u8") === false);
 check("ipv6 literal", isIpLiteralUrl("http://[2001:db8::1]/a.m3u8") === true);
@@ -156,7 +163,11 @@ check("auto-skip not reset by playIndex", !src.includes("if (e) { state._skipCha
 check("user play resets skip chain", src.includes("playIndex(idx, true)") && src.includes("state._skipChain = 0; step(1)"));
 check("proxy guard dropped for https CORS", !src.includes('if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;'));
 check("recent strip removed", !src.includes("function renderRecent") && !src.includes("pushRecent(entry)") && !readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="recent"'));
-check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxy("));
+check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxyFn("));
+check("mpegts.js pinned and wired", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("mpegts.js@1.8.0") && src.includes("playMpegts") && src.includes("isMpegtsUrl(url) || isFlvUrl(url)") && src.includes("mpegtsPlayer.destroy()"));
+check("native HLS policy prefers native only with ManagedMediaSource or without Hls", src.includes('"ManagedMediaSource" in window') && src.includes("useNativeHls") && src.includes("Hls.isSupported()"));
+check("hls/dash proxy rewrite covers https segments", src.includes("!isProxiedUrl(u)") && src.includes("activeProxyFor(entry, url)"));
+check("dash unsupported guard", src.includes("cannot play DASH (no MediaSource support)"));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
 check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
 check("hls pinned current", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("hls.js@1.7.5"));
@@ -381,15 +392,16 @@ check("gesture continuous volume on move", src.includes("applyVolume(startVol - 
 check("gesture single tap toggles play", src.includes("const isTap = Math.max(adx, ady) < 24") && src.includes("if (v.paused) attemptPlay(); else v.pause();"));
 check("gesture long-press zoom + callout off", src.includes("function toggleZoomFit()") && src.includes("longPressTimer = setTimeout") && cssSrc.includes("touch-action:none") && cssSrc.includes("-webkit-touch-callout:none"));
 check("arrow volume keys + direct PiP key", src.includes('ev.key === "ArrowUp"') && src.includes("adjustVolume(0.05)") && src.includes("function togglePipSafe()") && src.includes("els.video.requestPictureInPicture();") && !src.includes("els.pipBtn.click();\n}"));
-check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
-check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v23", swSrc.includes('"m3uonweb-v23"') || swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v24", swSrc.includes('"m3uonweb-v24"') || swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
 check("browser channel note shown", src.includes("some channels may not work in a browser. If a channel didn't work, it might be a limitation of this web player or a broken channel.") && shellSrc.includes("limitation of this web player or a broken channel"));
-check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
-check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v25", swSrc.includes('"m3uonweb-v25"') || swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v26", swSrc.includes('"m3uonweb-v26"') || swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
 check("seo json-ld present", shellSrc.includes("application/ld+json") && shellSrc.includes("WebApplication"));
-check("sw cache bumped v27", swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
-check("sw cache bumped v28", swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"'));
-check("sw cache bumped v29", swSrc.includes('"m3uonweb-v29"'));
+check("sw cache bumped v27", swSrc.includes('"m3uonweb-v27"') || swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v28", swSrc.includes('"m3uonweb-v28"') || swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v29", swSrc.includes('"m3uonweb-v29"') || swSrc.includes('"m3uonweb-v30"'));
+check("sw cache bumped v30", swSrc.includes('"m3uonweb-v30"'));
 
 // ---- Mega overhaul: VOD resume position, mute button, j/k, live region, parser option order ----
 // Resume math is pure: exercise it directly.

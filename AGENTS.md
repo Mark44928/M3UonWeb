@@ -2,7 +2,7 @@
 
 ## Project
 
-Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, URL fetch), HLS via hls.js, DASH via dash.js. No build tooling, no framework, no bundler — `index.html` is the shipped artifact with CSS/JS inlined by `make sync`. CDNs are pinned: hls.js 1.7.5, dash.js 5.3.0 (jsDelivr, never `latest`). Live at https://mark44928.github.io/M3UonWeb/ (branch deploy, no Actions workflow).
+Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, URL fetch), HLS via hls.js (native HLS only when Safari has ManagedMediaSource or hls.js is unsupported), DASH via dash.js, MPEG-TS/FLV via mpegts.js, direct media via `<video>`. No build tooling, no framework, no bundler — `index.html` is the shipped artifact with CSS/JS inlined by `make sync`. CDNs are pinned: hls.js 1.7.5, mpegts.js 1.8.0, dash.js 5.3.0 (jsDelivr, never `latest`). Live at https://mark44928.github.io/M3UonWeb/ (branch deploy, no Actions workflow).
 
 ## Termux Notes
 
@@ -15,11 +15,11 @@ Static HTML/CSS/JS IPTV player: M3U/M3U8 playlists (file, drag & drop, paste, UR
 - No comments unless the why is not obvious from the code; match existing style (dense one-liners, no emojis in code except existing UI glyphs).
 - Themes are CSS custom properties under `[data-theme="..."]` in `css/styles.css` + an `<option>` in `index.html`. `tests/check_themes.py` guards CSS/HTML/JS/README agreement.
 - Pure logic (parser, export, proxy helpers, logo helpers) lives above the `// ---------- state ----------` marker in `js/app.js`; `tests/test_parse.mjs` extracts and exercises it headlessly. Keep new pure helpers above the marker or the tests silently stop covering them.
-- Playback invariants: direct first, then proxy walk (cors.dev → allorigins raw); HLS segments rewrite through a custom loader, DASH segments through `addRequestInterceptor` registered **before** `initialize()`. Every async callback is generation-guarded (`state._gen`). `failCurrent` is idempotent per generation. Quality pin is `manualLevel`, never `currentLevel`.
+- Playback invariants: direct first, then proxy walk (`proxy.cors.dev` → `api.allorigins.win/raw?url=` encoded); the active proxy rewrites ALL HLS playlist/segment URLs through the custom loader and ALL DASH requests through `addRequestInterceptor` registered **before** `initialize()`, including https CORS-missing segments. HLS uses native playback only on Safari with ManagedMediaSource or when hls.js is unsupported (other browsers may report `canPlayType` but fail); everything else uses hls.js on MSE/MMS. MPEG-TS/FLV goes through mpegts.js; direct media through `<video>`; missing MediaSource / libraries fail with a status message instead of hanging. `isMpegtsUrl`/`isFlvUrl`/`isDirectMediaUrl`/`unwrapProxiedUrl` keep format detection working on proxied URLs. Every async callback is generation-guarded (`state._gen`). `failCurrent` is idempotent per generation. Quality pin is `manualLevel`, never `currentLevel`.
 - Persistence: every toggle/option round-trips through `m3u-*` localStorage keys and syncs its visible control on boot (`syncShuffleBtn`, `syncAutoskipBtn`, proxy sync block). Theme/view/sidebar also restore pre-paint from the `<head>` script. New settings need read-at-boot + write-on-change + boot sync, or they reset to defaults.
 - Channel search is a plain live filter. Playlist history (recent URLs) lives only on the header URL bar combobox. There is no sidebar history block and no Recent-channels strip — do not re-add either.
 - VOD resume: playback position persists per stream URL (`m3u-last-position`; 5s-throttled timeupdate writes, forced flush in `play()` before `state.current` moves and on pagehide). The seek happens only in `maybeResumePosition` (loadedmetadata/durationchange, URL-guarded, finite duration only — live never resumes); `ended` clears it. Never seek on a guessed duration. Position persistence + stall watchdog + wake lock live in `setupPlaybackEvents` and must stay OUTSIDE the `setupMediaSession` guard (Safari/Firefox lack `navigator.mediaSession`).
-- Bump `CACHE_NAME` in `sw.js` on every shell change (currently `m3uonweb-v29`), or returning devices keep serving the stale shell.
+- Bump `CACHE_NAME` in `sw.js` on every shell change (currently `m3uonweb-v30`), or returning devices keep serving the stale shell.
 
 ## Tasks
 

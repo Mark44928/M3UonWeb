@@ -326,6 +326,7 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
   </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.8.0/dist/mpegts.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dashjs@5.3.0/dist/modern/umd/dash.all.min.js"></script>
 <script>
 "use strict";
@@ -444,13 +445,38 @@ function guessName(url) {
   }
 }
 
+function unwrapProxiedUrl(url) {
+  const s = String(url || "");
+  if (/^https:\/\/proxy\.cors\.dev\//i.test(s)) return s.slice("https://proxy.cors.dev/".length);
+  try {
+    const u = new URL(s);
+    if ((u.hostname === "api.allorigins.win" || u.hostname === "allorigins.win") && u.pathname.startsWith("/raw")) {
+      const raw = u.searchParams.get("url");
+      if (raw) return raw;
+    }
+  } catch (e) { /* not a URL */ }
+  return s;
+}
+
 function isDashUrl(url, entry) {
   if (entry && entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || "")) return true;
-  return /\.mpd([?#]|$)/i.test(url);
+  return /\.mpd([?#]|$)/i.test(unwrapProxiedUrl(url));
 }
 
 function isHlsUrl(url) {
-  return /\.m3u8([?#]|$)/i.test(url);
+  return /\.m3u8([?#]|$)/i.test(unwrapProxiedUrl(url));
+}
+
+function isMpegtsUrl(url) {
+  return /\.(ts|m2ts|mts)([?#]|$)/i.test(unwrapProxiedUrl(url));
+}
+
+function isFlvUrl(url) {
+  return /\.flv([?#]|$)/i.test(unwrapProxiedUrl(url));
+}
+
+function isDirectMediaUrl(url) {
+  return /\.(mp4|m4v|webm|ogg|ogv|mov|m4a|mp3|aac|oga|flac|wav|opus)([?#]|$)/i.test(unwrapProxiedUrl(url));
 }
 
 function isMixedContent(url) {
@@ -463,15 +489,31 @@ function isMixedContent(url) {
 // blockable and never upgraded. So: try the URL as-is first (domain
 // http:// streams often just work via auto-upgrade), and only fall
 // back to a CORS/mixed-content proxy when direct playback fails.
-// Keyless public proxies, GET-only chain (cors.dev anonymous is
-// GET/HEAD-only, 6 MiB cap; allorigins.dev/raw serves tokenized
-// DASH manifests cors.dev 403s; api.codetabs.com was shut down in
-// 2026 and dropped). Fragments are never sent to an origin, so they
-// are stripped before proxying (the proxy would eat them otherwise).
+// Keyless public proxies, GET-only chain. cors.dev anonymous: 600 req/min,
+// 6 MiB, 30s upstream, GET/HEAD; allorigins.win/raw?url= is the intermittent
+// community fallback (encoded URL). Fragments are stripped before proxying.
 const PROXIES_GET = [
   (u) => "https://proxy.cors.dev/" + u,
-  (u) => "https://allorigins.dev/raw/" + u
+  (u) => "https://api.allorigins.win/raw?url=" + encodeURIComponent(u)
 ];
+
+function isProxiedUrl(url) {
+  return /^https:\/\/proxy\.cors\.dev\//i.test(url) || /^https:\/\/api\.allorigins\.win\/raw\?url=/i.test(url);
+}
+
+function activeProxyFor(entry, url) {
+  if (!state.useProxy) return null;
+  const chain = proxyChain(entry.url);
+  const clean = stripFragment(entry.url);
+  if (url && url !== entry.url) {
+    const idx = (state._proxyIdx || 1) - 1;
+    if (idx >= 0 && idx < chain.length && chain[idx](clean) === url) return chain[idx];
+    const hit = chain.find((f) => f(clean) === url);
+    if (hit) return hit;
+  }
+  if (dashNeedsProxy(entry, url || entry.url)) return chain[0];
+  return null;
+}
 
 function stripFragment(u) {
   const i = String(u).indexOf("#");
@@ -1425,6 +1467,7 @@ function setMoreOpen(open) {
 
 let hls = null;
 let dashPlayer = null;
+let mpegtsPlayer = null;
 
 function persistMutedPref() {
   storageSet("m3u-muted", state.muted ? "1" : "0");
@@ -1483,8 +1526,12 @@ function dashNeedsProxy(entry, url) {
 }
 
 function playDash(entry, url) {
+  if (typeof MediaSource === "undefined" && typeof ManagedMediaSource === "undefined") {
+    failCurrent("This browser cannot play DASH (no MediaSource support)");
+    return;
+  }
   if (typeof dashjs === "undefined") {
-    setStatus("DASH library failed to load — check connection and reload");
+    failCurrent("DASH library failed to load — check connection and reload");
     return;
   }
   requireProxyNotice(entry, url);
@@ -1520,15 +1567,12 @@ function playDash(entry, url) {
       debug: { logLevel: dashjs.Debug ? dashjs.Debug.LOG_LEVEL_WARNING : undefined }
     });
   } catch (e) { /* older dash.js: settings shape differs, defaults are fine */ }
-  if (dashNeedsProxy(entry, url)) {
-    const segProxy = PROXIES_GET[1];
+  const activeProxy = activeProxyFor(entry, url);
+  if (activeProxy) {
     const rewrite = (request) => {
       try {
-        const u = new URL(request.url);
-        if (u.protocol === "http:" && u.origin.slice(0, 9) !== "https://") {
-          if (isIpLiteralUrl(request.url) || isMixedContent(request.url)) {
-            request.url = segProxy(stripFragment(request.url));
-          }
+        if (/^https?:\/\//i.test(request.url) && !isProxiedUrl(request.url)) {
+          request.url = activeProxy(stripFragment(request.url));
         }
       } catch (e) { /* leave URL untouched */ }
       return request;
@@ -1617,6 +1661,40 @@ function retryWithProxy(entry) {
   return true;
 }
 
+function playMpegts(entry, url) {
+  if (typeof mpegts === "undefined" || !mpegts.isSupported()) {
+    failCurrent("This browser cannot play MPEG-TS/FLV streams");
+    return;
+  }
+  requireProxyNotice(entry, url);
+  const myGen = state._gen;
+  try {
+    mpegtsPlayer = mpegts.createPlayer(
+      { type: isFlvUrl(url) ? "flv" : "mpegts", isLive: true, url },
+      {
+        enableWorker: true,
+        enableStashBuffer: false,
+        stashInitialSize: 128,
+        lazyLoad: false,
+        autoCleanupSourceBuffer: true,
+        liveBufferLatencyChasing: true,
+        liveBufferLatencyMinRemain: 0.5
+      }
+    );
+    const myPlayer = mpegtsPlayer;
+    mpegtsPlayer.on(mpegts.Events.ERROR, (_type, detail) => {
+      if (myPlayer !== mpegtsPlayer || myGen !== state._gen) return;
+      if (state.useProxy && retryWithProxy(entry)) return;
+      failCurrent("MPEG-TS stream error: " + (detail || "network or codec"));
+    });
+    mpegtsPlayer.attachMediaElement(els.video);
+    mpegtsPlayer.load();
+    attemptPlay();
+  } catch (e) {
+    failCurrent("MPEG-TS playback error");
+  }
+}
+
 function play(entry, idx, urlOverride) {
   flushLastPosition();
   state.current = idx;
@@ -1641,30 +1719,40 @@ function play(entry, idx, urlOverride) {
     renderNow();
     return;
     }
+  if (isMpegtsUrl(url) || isFlvUrl(url)) {
+    playMpegts(entry, url);
+    els.stage.classList.add("playing");
+    renderList();
+    renderNow();
+    if (state.moreOpen) renderMorePanel();
+    return;
+  }
   const isHls = isHlsUrl(url);
-  const canNative = els.video.canPlayType("application/vnd.apple.mpegurl");
-  if (isHls && !canNative && typeof Hls !== "undefined") {
+  const nativeHls = !!els.video.canPlayType("application/vnd.apple.mpegurl");
+  const hasManaged = typeof window !== "undefined" && "ManagedMediaSource" in window;
+  const hlsOk = typeof Hls !== "undefined" && typeof Hls.isSupported === "function" && Hls.isSupported();
+  const proxyNeeded = dashNeedsProxy(entry, url) || state._triedProxy;
+  const useNativeHls = isHls && nativeHls && (hasManaged || !hlsOk) && !(hlsOk && proxyNeeded);
+  if (isHls && !useNativeHls && hlsOk) {
     // When the manifest came through a proxy (or the stream is
     // http/IP-literal on an https page), hls.js fetches child
     // playlists and segments at their absolute URLs directly and
     // re-hits the same block. Rewrite every proxied-mode request
-    // through the working proxy via a custom loader (xhrSetup
-    // cannot re-open a request; the loader subclasses XHRLoader).
+    // (including https CORS-missing segments) through the active
+    // proxy via a custom loader (the loader subclasses XHRLoader).
     let hlsLoader = undefined;
-    if (dashNeedsProxy(entry, url) || state._triedProxy) {
-      const segProxy = PROXIES_GET[1];
-      if (Hls.DefaultConfig && Hls.DefaultConfig.loader) {
-        const BaseLoader = Hls.DefaultConfig.loader;
-        hlsLoader = class extends BaseLoader {
-          load(context, config, callbacks) {
-            const u = context && context.url ? String(context.url) : "";
-            if (u && /^http:\/\//i.test(u) && !/^https:\/\/proxy\.cors\.dev\//i.test(u) && !/^https:\/\/allorigins\.dev\//i.test(u) && (isMixedContent(u) || isIpLiteralUrl(u))) {
-              context.url = segProxy(stripFragment(u));
-            }
-            return super.load(context, config, callbacks);
+    const segProxyFn = activeProxyFor(entry, url);
+    if (segProxyFn && Hls.DefaultConfig && Hls.DefaultConfig.loader) {
+      const BaseLoader = Hls.DefaultConfig.loader;
+      hlsLoader = class extends BaseLoader {
+        load(context, config, callbacks) {
+          const u = context && context.url ? String(context.url) : "";
+          if (u && /^https?:\/\//i.test(u) && !isProxiedUrl(u)) {
+            context.url = segProxyFn(stripFragment(u));
           }
-        };
-      }
+          return super.load(context, config, callbacks);
+        }
+      };
     }
     const hlsConfig = {
       enableWorker: true,
@@ -1786,8 +1874,9 @@ function play(entry, idx, urlOverride) {
       }
       failCurrent("Stream error: " + (details || "fatal"));
     });
-  } else if (isHls && !canNative) {
-    setStatus("HLS library failed to load — check connection and reload");
+  } else if (isHls && !useNativeHls) {
+    failCurrent("This browser cannot play HLS (needs MediaSource or native HLS support)");
+    return;
   } else {
     els.video.src = url;
     attemptPlay();
@@ -1919,6 +2008,10 @@ function stopPlayback() {
   state._qualityPlaying = -1;
   if (hls) { try { hls.destroy(); } catch (e) { /* already torn down */ } hls = null; }
   if (dashPlayer) { try { dashPlayer.destroy(); } catch (e) {} dashPlayer = null; }
+  if (mpegtsPlayer) {
+    try { mpegtsPlayer.pause(); mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) {}
+    mpegtsPlayer = null;
+  }
   stopWatchdog();
   releaseWakeLock();
   try { els.video.pause(); } catch (e) { /* pause during teardown */ }
