@@ -9,8 +9,8 @@ played entirely on the user's device.
 1. **No frameworks, no npm dependencies, no build tooling.** Everything
    ships as `index.html` (the artifact), `css/styles.css`, `js/app.js`,
    `sw.js`, and `manifest.webmanifest`. The only external scripts are the
-   pinned CDN libraries: hls.js 1.7.5 and dash.js 5.3.0 on jsDelivr —
-   never `latest`.
+   pinned CDN libraries: hls.js 1.7.5 and dash.js 5.3.0 on jsDelivr.
+   Never `latest`.
 2. **Edit the sources, then sync.** Change `css/styles.css` / `js/app.js`
    and run `make sync` to re-inline them into `index.html`. The
    pre-paint restore script in `<head>` is hand-written; `make sync`
@@ -37,9 +37,9 @@ played entirely on the user's device.
 ## Getting started
 
 1. Fork and clone the repository.
-2. Serve it: `make start` (or open `index.html` directly — file loading
-   works from `file://`; URL fetch, the service worker, and PiP need
-   http(s) or localhost).
+2. Serve it: `make start` (or open `index.html` directly; file loading
+   works from `file://`, while URL fetch, the service worker, and PiP
+   need http(s) or localhost).
 3. Make your change in `css/styles.css` / `js/app.js`.
 4. Sync and verify:
 
@@ -50,8 +50,8 @@ played entirely on the user's device.
 
 5. Smoke-test in a browser: load the Sample playlist, zap channels,
    switch quality/audio in More, try fullscreen (F), hide the
-   sidebar (Ctrl+B), restart and confirm your settings — and the last
-   playlist/channel — are still there.
+   sidebar (Ctrl+B), restart, and confirm your settings, the last
+   playlist, and the last channel are still there.
 
 ## Themes
 
