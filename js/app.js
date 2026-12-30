@@ -2535,6 +2535,9 @@ document.addEventListener("keydown", (ev) => {
   // app hotkeys (ArrowUp on the volume slider used to move it twice,
   // and ←/→ zapped channels while the slider had focus).
   if (t && typeof t === "object" && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  // A focused button/link keeps keyboard activation (Enter/Space); don't
+  // hijack Space as play/pause or arrows as channel zaps for it.
+  if (t && typeof t.closest === "function" && t.closest("button, a, [role='button'], [role='link'], summary")) return;
   if (ev.key === "ArrowRight") { state._skipChain = 0; step(1); }
   else if (ev.key === "ArrowLeft") { state._skipChain = 0; step(-1); }
   else if (ev.key === "j" || ev.key === "J") { state._skipChain = 0; step(1); }
