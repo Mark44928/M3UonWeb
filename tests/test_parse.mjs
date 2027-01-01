@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -167,7 +167,14 @@ check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.
 check("mpegts.js pinned and wired", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("mpegts.js@1.8.0") && src.includes("playMpegts") && src.includes("isMpegtsUrl(url) || isFlvUrl(url)") && src.includes("mpegtsPlayer.destroy()"));
 check("native HLS restored for canPlayType browsers unless proxy needed", src.includes("useNativeHls") && src.includes("nativeHls && (!hlsOk || !proxyNeeded)") && src.includes("Hls.isSupported()"));
 check("DRM false-positive key-load errors retry proxy instead", src.includes("isKeyLoad") && src.includes("HLS key failed to load") && src.includes("WIDEVINE|FAIRPLAY|PLAYREADY|DRM"));
+check("HLS key-load details classified", isHlsKeyLoadFailure("keyLoadError") && isHlsKeyLoadFailure("keyLoadTimeOut") && isHlsKeyLoadFailure("keyNotFound") && !isHlsKeyLoadFailure("fragLoadError"));
+check("HLS DRM classification rejects non-DRM details", isHlsDrmFailure("keySystemError", "keySystemNoKeys") && isHlsDrmFailure("otherError", "keySystemNoConfiguredLicense") && !isHlsDrmFailure("otherError", "interstitialAssetItemError") && !isHlsDrmFailure("networkError", "keyLoadError"));
+check("DASH DRM classification does not equate missing codes", isDashDrmFailure(undefined, "Failed loading manifest", {}) === false && isDashDrmFailure("", "segment timeout", {}) === false);
+check("DASH DRM classification catches real protection codes", isDashDrmFailure(24, "mediakeys is not supported", { CAPABILITY_MEDIAKEYS_ERROR_CODE: 24 }) && isDashDrmFailure(36, "invalid key status", { NO_SUPPORTED_KEY_IDS: 36 }) && !isDashDrmFailure(27, "https://x/live.mpd", { CAPABILITY_MEDIAKEYS_ERROR_CODE: 24, NO_SUPPORTED_KEY_IDS: 36 }));
+check("DASH protection uses real dash.js error codes", !src.includes("PROTECTION_KEY_ERROR_CODE_CODE") && !src.includes("PROTECTION_LICENSE_REQUEST_ERROR_CODE") && !src.includes("DOWNLOAD_ERROR_ID_SEGMENT_CODE") && src.includes("DOWNLOAD_ERROR_ID_CONTENT_CODE") && src.includes("DOWNLOAD_ERROR_ID_INITIALIZATION_CODE") && src.includes("NO_SUPPORTED_KEY_IDS"));
+check("HLS incompatible-codecs detail matches camelCase", src.includes("/manifestIncompatible|manifestNoCodecs/i.test(details)"));
 check("hls/dash proxy rewrite covers https segments", src.includes("!isProxiedUrl(u)") && src.includes("activeProxyFor(entry, url)"));
+check("proxied responses unwrap URL so relative segments/keys resolve upstream", src.includes("response.url = unwrapProxiedUrl(response.url)") && src.includes("res.url = unwrapProxiedUrl(res.url)") && src.includes("addResponseInterceptor"));
 check("dash unsupported guard", src.includes("cannot play DASH (no MediaSource support)"));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
 check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
@@ -195,7 +202,7 @@ check("hls nonfatal left to self-recovery", src.includes("// hls.js self-recover
 check("hls bounded buffers", src.includes("backBufferLength: 90") && src.includes("maxMaxBufferLength: 180") && src.includes("maxBufferSize: 32 * 1000 * 1000"));
 check("dash bounded buffers + timeouts", src.includes("bufferToKeep: 20") && src.includes("manifestRequestTimeout: 8000") && src.includes("fragmentRequestTimeout: 20000"));
 check("dash retry attempts bounded", src.includes("retryAttempts: { MPD: 2") && src.includes("recoverAttempts: { mediaErrorDecode: 3 }"));
-check("dash segment failures classified", src.includes("DOWNLOAD_ERROR_ID_SEGMENT_CODE") && src.includes("FRAGMENT_LOADER_LOADING_FAILURE_ERROR_CODE"));
+check("dash segment failures classified", src.includes("DOWNLOAD_ERROR_ID_CONTENT_CODE") && src.includes("DOWNLOAD_ERROR_ID_INITIALIZATION_CODE") && src.includes("FRAGMENT_LOADER_LOADING_FAILURE_ERROR_CODE"));
 check("load race token present", src.includes("const token = ++state._loadToken;") && src.includes("if (token !== state._loadToken) return;"));
 check("load abort signal wired", src.includes("state._loadAbort.abort()") && src.includes("AbortSignal.any"));
 check("file size cap on file/drop paths", src.includes("f.size > MAX_PLAYLIST_BYTES"));

@@ -148,6 +148,23 @@ function isDirectMediaUrl(url) {
   return /\.(mp4|m4v|webm|ogg|ogv|mov|m4a|mp3|aac|oga|flac|wav|opus)([?#]|$)/i.test(unwrapProxiedUrl(url));
 }
 
+function isHlsKeyLoadFailure(details) {
+  return /key.?load|key_?not_?found/i.test(String(details || ""));
+}
+
+function isHlsDrmFailure(type, details) {
+  return type === "keySystemError" || /key_?system|WIDEVINE|FAIRPLAY|PLAYREADY|DRM/i.test(String(details || ""));
+}
+
+function isDashDrmFailure(code, msg, errors) {
+  const e = errors || {};
+  const hasCode = code !== undefined && code !== null && code !== "";
+  const byCode = hasCode && (
+    (e.CAPABILITY_MEDIAKEYS_ERROR_CODE !== undefined && code === e.CAPABILITY_MEDIAKEYS_ERROR_CODE) ||
+    (e.NO_SUPPORTED_KEY_IDS !== undefined && code === e.NO_SUPPORTED_KEY_IDS));
+  return byCode || /drm|widevine|fairplay|license|key.system/i.test(String(msg || ""));
+}
+
 function isMixedContent(url) {
   return location.protocol === "https:" && /^http:\/\//i.test(url);
 }
@@ -1251,6 +1268,14 @@ function playDash(entry, url) {
     } else if (typeof dashPlayer.getRequestInterceptor === "function") {
       dashPlayer.getRequestInterceptor(rewrite);
     }
+    if (typeof dashPlayer.addResponseInterceptor === "function") {
+      dashPlayer.addResponseInterceptor((res) => {
+        try {
+          if (res && res.url && isProxiedUrl(res.url)) res.url = unwrapProxiedUrl(res.url);
+        } catch (e) { /* leave response untouched */ }
+        return Promise.resolve(res);
+      });
+    }
   }
   dashPlayer.initialize(els.video, url, true);
   const myGen = state._gen;
@@ -1274,15 +1299,15 @@ function playDash(entry, url) {
                code === errors.MANIFEST_LOADER_PARSING_FAILURE_ERROR_CODE ||
                code === errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE ||
                /manifest/i.test(String(msg));
-    const isSegmentFailure = code === errors.DOWNLOAD_ERROR_ID_SEGMENT_CODE ||
+    const isSegmentFailure = code === errors.DOWNLOAD_ERROR_ID_CONTENT_CODE ||
+               code === errors.DOWNLOAD_ERROR_ID_INITIALIZATION_CODE ||
+               code === errors.DOWNLOAD_ERROR_ID_SIDX_CODE ||
                code === errors.FRAGMENT_LOADER_LOADING_FAILURE_ERROR_CODE ||
                /download|segment|network|404|403|timeout/i.test(String(msg));
     const isCodecFailure = code === errors.MEDIASOURCE_TYPE_UNSUPPORTED_CODE ||
         code === errors.CAPABILITY_MEDIASOURCE_ERROR_CODE ||
         /capabilit|codec|notsupported/i.test(String(msg));
-    const isDrmFailure = code === errors.PROTECTION_KEY_ERROR_CODE_CODE ||
-        code === errors.PROTECTION_LICENSE_REQUEST_ERROR_CODE ||
-        /drm|widevine|fairplay|license|key.system/i.test(String(msg));
+    const isDrmFailure = isDashDrmFailure(code, msg, errors);
     if (isDrmFailure) {
       failCurrent("DRM-protected stream — this browser player cannot play it");
       return;
@@ -1418,6 +1443,16 @@ function play(entry, idx, urlOverride) {
           if (u && /^https?:\/\//i.test(u) && !isProxiedUrl(u)) {
             context.url = segProxyFn(stripFragment(u));
           }
+          if (callbacks && typeof callbacks.onSuccess === "function") {
+            const onSuccess = callbacks.onSuccess;
+            callbacks = Object.assign({}, callbacks, {
+              onSuccess(...args) {
+                const response = args[0];
+                if (response && response.url && isProxiedUrl(response.url)) response.url = unwrapProxiedUrl(response.url);
+                return onSuccess.apply(this, args);
+              }
+            });
+          }
           return super.load(context, config, callbacks);
         }
       };
@@ -1486,17 +1521,17 @@ function play(entry, idx, urlOverride) {
       if (!data || !data.fatal) return;
       const type = data.type || "";
       const details = data.details || "";
-      if (details === "MANIFEST_INCOMPATIBLE_CODECS" || details === "MANIFEST_NO_CODECS" || details.includes("MANIFEST_INCOMPATIBLE")) {
+      if (/manifestIncompatible|manifestNoCodecs/i.test(details)) {
         failCurrent("No rendition this browser can decode");
         return;
       }
-      const isKeyLoad = /key.?load|key_?not_?found/i.test(details);
+      const isKeyLoad = isHlsKeyLoadFailure(details);
       if (isKeyLoad) {
         if (retryWithProxy(entry)) return;
         failCurrent("HLS key failed to load (AES key blocked or unreachable)");
         return;
       }
-      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || /KEY_SYSTEM|EME|LICENSE|WIDEVINE|FAIRPLAY|PLAYREADY|DRM/i.test(details)) {
+      if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || isHlsDrmFailure(type, details)) {
         failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }

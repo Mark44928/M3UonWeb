@@ -49,7 +49,7 @@ Or open `index.html` directly. File loading and drag and drop work from `file://
 ## Develop
 
 ```bash
-make check        # node --check + inline-sync assertions + theme drift + 327 tests
+make check        # node --check + inline-sync assertions + theme drift + 347 tests
 make sync         # re-inline css/styles.css and js/app.js into index.html
 make sync-js      # only the JS half
 make sync-size    # only the CSS half
