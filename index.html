@@ -609,7 +609,7 @@ function isDashDrmFailure(code, msg, errors) {
   const byCode = hasCode && (
     (e.CAPABILITY_MEDIAKEYS_ERROR_CODE !== undefined && code === e.CAPABILITY_MEDIAKEYS_ERROR_CODE) ||
     (e.NO_SUPPORTED_KEY_IDS !== undefined && code === e.NO_SUPPORTED_KEY_IDS));
-  return byCode || /drm|widevine|fairplay|license|key.system/i.test(String(msg || ""));
+  return byCode || /^(drm:|the key system|an error occurred in a multi-device)|key\s*system|widevine|fairplay|playready/i.test(String(msg || ""));
 }
 
 function isMixedContent(url) {
@@ -875,6 +875,8 @@ const state = {
   _qualityPlaying: -1,
   _chainWasUser: false,
   _triedProxy: false,
+  _nativeFallback: false,
+  _nativeDrmTried: false,
   _favOnly: false,
   _pendingResume: null,
   _posSaveAt: 0,
@@ -1830,6 +1832,7 @@ function retryWithProxy(entry) {
   if (idx >= chain.length) return false;
   state._proxyIdx = idx + 1;
   state._triedProxy = true;
+  state._nativeFallback = false;
   setStatus(`Direct playback failed — retrying via proxy ${idx + 1}/${chain.length}… (URL visible to proxy operator)`);
   play(entry, state.current, chain[idx]);
   return true;
@@ -1878,7 +1881,7 @@ function play(entry, idx, urlOverride) {
   // by the previous channel, so a dying stream can't fail the new one.
   state._gen++;
   if (state._skipTimer) { clearTimeout(state._skipTimer); state._skipTimer = null; }
-  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; state._stallRecoveries = 0; }
+  if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._nativeFallback = false; state._nativeDrmTried = false; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; state._stallRecoveries = 0; }
   const url = urlOverride || entry.url;
   stopPlayback();
   els.stage.classList.add("loading");
@@ -1906,7 +1909,7 @@ function play(entry, idx, urlOverride) {
   const nativeHls = !!els.video.canPlayType("application/vnd.apple.mpegurl");
   const hlsOk = typeof Hls !== "undefined" && typeof Hls.isSupported === "function" && Hls.isSupported();
   const proxyNeeded = dashNeedsProxy(entry, url) || state._triedProxy;
-  const useNativeHls = isHls && nativeHls && (!hlsOk || !proxyNeeded);
+  const useNativeHls = isHls && nativeHls && (state._nativeFallback || !hlsOk || !proxyNeeded);
   if (isHls && !useNativeHls && hlsOk) {
     // When the manifest came through a proxy (or the stream is
     // http/IP-literal on an https page), hls.js fetches child
@@ -2013,6 +2016,15 @@ function play(entry, idx, urlOverride) {
         return;
       }
       if (type === Hls.ErrorTypes.KEY_SYSTEM_ERROR || isHlsDrmFailure(type, details)) {
+        // Native HLS on Safari/Android Chrome can decrypt streams hls.js
+        // has no drmSystems for; retry natively before declaring DRM.
+        if (nativeHls && !state._nativeDrmTried) {
+          state._nativeDrmTried = true;
+          state._nativeFallback = true;
+          setStatus("Trying native HLS playback…");
+          play(entry, state.current, entry.url);
+          return;
+        }
         failCurrent("DRM-protected stream — this browser player cannot play it");
         return;
       }
