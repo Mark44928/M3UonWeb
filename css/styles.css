@@ -1,7 +1,7 @@
 :root{--bg:#0f1115;--panel:#171a21;--panel2:#1e232e;--fg:#e8ecf3;--muted:#8b93a5;--accent:#b45309;--accent2:#f59e0b;--line:#262c38;--danger:#f87171}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-body{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:-webkit-fill-available;overflow:hidden;overflow-x:hidden;padding-top:max(0px,env(safe-area-inset-top));padding-bottom:max(0px,env(safe-area-inset-bottom));padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(safe-area-inset-right))}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:-webkit-fill-available;overflow:hidden;overflow-x:hidden;overscroll-behavior:none;padding-top:max(0px,env(safe-area-inset-top));padding-bottom:max(0px,env(safe-area-inset-bottom));padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(safe-area-inset-right))}
 header{padding:.7rem 1rem;background:var(--panel);border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 header h1{font-size:1.1rem;margin:0 .4rem 0 0}
 header h1 span{color:var(--accent2)}
@@ -135,8 +135,9 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 /* Fullscreen: only the fullscreen element (the stage) is rendered.
    Stretch it to the screen instead of letting the video render
    edge-to-edge bare. */
-#stage:fullscreen{width:100%;height:100%;background:#000}
-#stage:fullscreen video{width:100%;height:100%;object-fit:contain}
+#stage:fullscreen,#stage:-webkit-full-screen,#stage:-moz-full-screen,#stage:-ms-fullscreen{width:100%;height:100%;background:#000}
+#stage::backdrop,#stage::-webkit-backdrop{background:#000}
+#stage:fullscreen video,#stage:-webkit-full-screen video,#stage:-moz-full-screen video,#stage:-ms-fullscreen video{width:100%;height:100%;object-fit:contain}
 #empty-state{color:var(--muted);text-align:center;padding:2rem 1rem;max-width:520px}
 #empty-state h2{color:var(--fg)}
 #empty-state p{line-height:1.6}

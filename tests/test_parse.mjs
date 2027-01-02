@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, streamKind, hasTrustedMediaPath, queryStreamHint, kodiManifestKind, nativeHlsPreferred, isLikelyRawTsUrl, classifyStreamProbe, hasTsSyncBytes, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, streamKind, hasTrustedMediaPath, queryStreamHint, kodiManifestKind, nativeHlsPreferred, isLikelyRawTsUrl, classifyStreamProbe, hasTsSyncBytes, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -126,6 +126,39 @@ check("proxied url format unwrap", isHlsUrl(proxyChain("https://x/a.m3u8?tok=1")
 check("mpegts url detection", isMpegtsUrl("https://x/live.ts") && isMpegtsUrl("https://x/a.m2ts?token=1") && !isMpegtsUrl("https://x/a.m3u8"));
 check("flv url detection", isFlvUrl("https://x/a.flv") && !isFlvUrl("https://x/a.mp4"));
 check("direct media url detection", isDirectMediaUrl("https://x/a.mp4?x=1") && isDirectMediaUrl("https://x/a.mp3") && !isDirectMediaUrl("https://x/a.ts"));
+// Compatibility: extensionless / .php provider URLs use query or KODIPROP hints,
+// but a trusted path extension always wins over a lying query string.
+check("query hint detects extensionless HLS", isHlsUrl("https://x/play?file=a.m3u8") && isHlsUrl("https://x/stream.php?output_format=hls") && isHlsUrl("https://x/live.php?type=mpegurl"));
+check("query hint detects extensionless DASH/TS/FLV/media", isDashUrl("https://x/play?f=a.mpd") && isMpegtsUrl("https://x/live.php?output_format=mpegts") && isMpegtsUrl("https://x/live?format=ts") && isFlvUrl("https://x/play?type=flv") && isDirectMediaUrl("https://x/live.php?output_format=mp4"));
+check("path extension beats query hint", streamKind("https://x/movie.mp4?output_format=m3u8") === "media" && streamKind("https://x/a.m3u8?output_format=mp4") === "hls" && streamKind("https://x/a.mpd?format=ts") === "dash");
+check("KODIPROP manifest hint detected", kodiManifestKind(kodiParsed[0]) === "dash" && kodiManifestKind({ kodi: { "inputstream.adaptive.manifest_type": "hls" } }) === "hls" && streamKind("https://x/live.php", { kodi: { "inputstream.adaptive.manifest_type": "hls" } }) === "hls");
+check("trusted path helper", hasTrustedMediaPath("https://x/a.m3u8") && hasTrustedMediaPath("https://x/a.mp4") && !hasTrustedMediaPath("https://x/live.php") && !hasTrustedMediaPath("https://x/live/user/pass/123") && queryStreamHint("https://x/play?file=a.m3u8") === "hls");
+check("raw TS provider URL heuristic", isLikelyRawTsUrl("http://x:8080/live/user/pass/123") && isLikelyRawTsUrl("https://x/proxy/ts/stream/uuid") && isLikelyRawTsUrl("https://x/live.php?output_format=mpegts") && !isLikelyRawTsUrl("https://x/movie.mp4"));
+// Compatibility: native HLS decision matrix (Apple/TV native; MSE Chrome/Firefox hls.js).
+check("native HLS preferred on Apple WebKit and TVs",
+  nativeHlsPreferred("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1", true, true) === true &&
+  nativeHlsPreferred("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15", true, true) === true &&
+  nativeHlsPreferred("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)", true, true) === true &&
+  nativeHlsPreferred("Mozilla/5.0 (X11; Linux) AppleWebKit/537.36 Chrome/147.0 Safari/537.36", true, true) === false &&
+  nativeHlsPreferred("Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/147.0 Mobile Safari/537.36", true, true) === false &&
+  nativeHlsPreferred("Mozilla/5.0 (X11; Linux; rv:137.0) Gecko/20100101 Firefox/137.0", true, true) === false &&
+  nativeHlsPreferred("Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X)", true, false) === true &&
+  nativeHlsPreferred("Mozilla/5.0 (iPhone)", false, false) === false);
+// Compatibility: response prefix classification for unknown provider URLs.
+const enc = new TextEncoder();
+const hlsBytes = enc.encode("#EXTM3U\n#EXT-X-VERSION:3\n");
+const tsBytes = new Uint8Array(377); tsBytes[0] = 0x47; tsBytes[188] = 0x47;
+const mp4Bytes = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+const flvBytes = new Uint8Array([0x46, 0x4c, 0x56, 1]);
+const mpdBytes = enc.encode('<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>');
+check("TS sync byte probe", hasTsSyncBytes(tsBytes) && !hasTsSyncBytes(enc.encode("#EXTM3U")));
+check("probe classifies HLS/TS/MP4/FLV/DASH/HTML",
+  classifyStreamProbe("", hlsBytes) === "hls" && classifyStreamProbe("application/vnd.apple.mpegurl", new Uint8Array(0)) === "hls" &&
+  classifyStreamProbe("", tsBytes) === "mpegts" && classifyStreamProbe("video/mp2t", new Uint8Array(0)) === "mpegts" &&
+  classifyStreamProbe("application/octet-stream", mp4Bytes) === "media" && classifyStreamProbe("video/mp4", new Uint8Array(0)) === "media" &&
+  classifyStreamProbe("", flvBytes) === "flv" && classifyStreamProbe("", mpdBytes) === "dash" &&
+  classifyStreamProbe("text/html", enc.encode("<html><body>error</body></html>")) === "unknown" &&
+  classifyStreamProbe("", enc.encode("<html>error</html>")) === "unknown");
 check("ip literal detected", isIpLiteralUrl("http://136.239.173.2:6610/a.mpd") === true);
 check("domain not ip literal", isIpLiteralUrl("https://example.com/a.m3u8") === false);
 check("ipv6 literal", isIpLiteralUrl("http://[2001:db8::1]/a.m3u8") === true);
@@ -164,8 +197,11 @@ check("user play resets skip chain", src.includes("playIndex(idx, true)") && src
 check("proxy guard dropped for https CORS", !src.includes('if (!isMixedContent(entry.url) && !isIpLiteralUrl(entry.url) && !state._proxyIdx) return false;'));
 check("recent strip removed", !src.includes("function renderRecent") && !src.includes("pushRecent(entry)") && !readFileSync(new URL("../index.html", import.meta.url), "utf8").includes('id="recent"'));
 check("hls loader rewrites segments", src.includes("extends BaseLoader") && src.includes("context.url = segProxyFn("));
-check("mpegts.js pinned and wired", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("mpegts.js@1.8.0") && src.includes("playMpegts") && src.includes("isMpegtsUrl(url) || isFlvUrl(url)") && src.includes("mpegtsPlayer.destroy()"));
-check("native HLS restored for canPlayType browsers unless proxy needed", src.includes("useNativeHls") && src.includes("nativeHls && (state._nativeFallback || !hlsOk || !proxyNeeded)") && src.includes("Hls.isSupported()"));
+check("mpegts.js 1.8.2 pinned and wired", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("mpegts.js@1.8.2") && src.includes("playMpegts") && src.includes('kind === "flv" || isFlvUrl(url)') && src.includes("mpegtsPlayer.destroy()"));
+check("HLS engine picks hls.js on MSE Chrome/Firefox and native on Apple/TV", src.includes("nativeHlsPreferred") && src.includes("const preferNative = nativeHls && (state._nativeFallback || !hlsOk || (nativeHlsPreferred(navigator.userAgent || \"\", nativeHls, hlsOk) && !proxyNeeded));") && src.includes("Hls.isSupported()"));
+check("extensionless stream sniffing wired before engine choice", src.includes("sniffStreamUrl(url)") && src.includes("playProbedStream(entry, url, hintKind)") && src.includes("classifyStreamProbe") && src.includes("hasTrustedMediaPath(url)") && src.includes("Detecting stream format…"));
+check("ManagedMediaSource codec probe + remote playback guard", src.includes("typeof ManagedMediaSource !== \"undefined\" && ManagedMediaSource") && src.includes("disableRemotePlayback") && src.includes("ManagedMediaSource !== \"undefined\""));
+check("playlist timeout has manual fallback for older browsers", src.includes("AbortSignal.timeout(15000)") && src.includes("timeoutCtl = new AbortController()") && src.includes("clearTimeout(timeoutTimer)"));
 check("DRM false-positive key-load errors retry proxy instead", src.includes("isKeyLoad") && src.includes("HLS key failed to load") && src.includes("WIDEVINE|FAIRPLAY|PLAYREADY|DRM"));
 check("HLS key-load details classified", isHlsKeyLoadFailure("keyLoadError") && isHlsKeyLoadFailure("keyLoadTimeOut") && isHlsKeyLoadFailure("keyNotFound") && !isHlsKeyLoadFailure("fragLoadError"));
 check("HLS DRM classification rejects non-DRM details", isHlsDrmFailure("keySystemError", "keySystemNoKeys") && isHlsDrmFailure("otherError", "keySystemNoConfiguredLicense") && !isHlsDrmFailure("otherError", "interstitialAssetItemError") && !isHlsDrmFailure("networkError", "keyLoadError"));
@@ -173,14 +209,14 @@ check("DASH DRM classification does not equate missing codes", isDashDrmFailure(
 check("DASH DRM classification catches real protection codes", isDashDrmFailure(24, "mediakeys is not supported", { CAPABILITY_MEDIAKEYS_ERROR_CODE: 24 }) && isDashDrmFailure(36, "invalid key status", { NO_SUPPORTED_KEY_IDS: 36 }) && !isDashDrmFailure(27, "https://x/live.mpd", { CAPABILITY_MEDIAKEYS_ERROR_CODE: 24, NO_SUPPORTED_KEY_IDS: 36 }));
 check("DASH DRM regex ignores ordinary URLs mentioning license", !isDashDrmFailure(0, "Failed to load https://x/license/live.mpd", {}) && !isDashDrmFailure(0, "manifest timeout", {}));
 check("DASH DRM catches explicit protection messages", isDashDrmFailure(0, "DRM: KeyStatusChange error! -- License has expired", {}) && isDashDrmFailure(0, "The Key System could not be installed or updated.", {}) && isDashDrmFailure(0, "An error occurred in a multi-device domain licensing configuration.", {}));
-check("HLS DRM tries native HLS once before declaring DRM", src.includes("state._nativeDrmTried = true;") && src.includes("state._nativeFallback = true;") && src.includes("Trying native HLS playback…") && src.includes("state._nativeFallback || !hlsOk || !proxyNeeded") && src.includes("state._nativeFallback = false;") && src.includes("play(entry, state.current, entry.url)"));
+check("HLS DRM tries native HLS once before declaring DRM", src.includes("state._nativeDrmTried = true;") && src.includes("state._nativeFallback = true;") && src.includes("Trying native HLS playback…") && src.includes("state._nativeFallback || !hlsOk ||") && src.includes("state._nativeFallback = false;") && src.includes("play(entry, state.current, entry.url)"));
 check("DASH protection uses real dash.js error codes", !src.includes("PROTECTION_KEY_ERROR_CODE_CODE") && !src.includes("PROTECTION_LICENSE_REQUEST_ERROR_CODE") && !src.includes("DOWNLOAD_ERROR_ID_SEGMENT_CODE") && src.includes("DOWNLOAD_ERROR_ID_CONTENT_CODE") && src.includes("DOWNLOAD_ERROR_ID_INITIALIZATION_CODE") && src.includes("NO_SUPPORTED_KEY_IDS"));
 check("HLS incompatible-codecs detail matches camelCase", src.includes("/manifestIncompatible|manifestNoCodecs/i.test(details)"));
 check("hls/dash proxy rewrite covers https segments", src.includes("!isProxiedUrl(u)") && src.includes("activeProxyFor(entry, url)"));
 check("proxied responses unwrap URL so relative segments/keys resolve upstream", src.includes("response.url = unwrapProxiedUrl(response.url)") && src.includes("res.url = unwrapProxiedUrl(res.url)") && src.includes("addResponseInterceptor"));
 check("dash unsupported guard", src.includes("cannot play DASH (no MediaSource support)"));
 check("dash interceptor registered before initialize", src.indexOf("addRequestInterceptor") < src.indexOf("dashPlayer.initialize(els.video, url, true)"));
-check("dash pinned, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0"));
+check("dash pinned legacy UMD, not latest", !src.includes("cdn.dashjs.org/latest") && readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("dashjs@5.3.0/dist/legacy/umd/dash.all.min.js"));
 check("hls pinned current", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("hls.js@1.7.5"));
 check("media session pos state VOD-gated", src.includes('if (!isFinite(d) || !(d > 0)) return;'));
 check("storage arrays guarded", src.includes("function asArray") && src.includes("asArray(parseJsonSafe"));
@@ -492,7 +528,7 @@ check("modifier chords never fire hotkeys", src.includes("if (ev.ctrlKey || ev.m
 check("history Delete-only removal", src.includes('} else if (ev.key === "Delete" && combo.activeIndex >= 0) {') && !src.includes('ev.key === "Backspace") && combo.activeIndex'));
 // Dead code gone: single KEY_SYSTEM_ERROR handling, single DASH route check.
 check("no duplicate KEY_SYSTEM_ERROR handling", src.split("Hls.ErrorTypes.KEY_SYSTEM_ERROR").length === 2);
-check("dash routing single isDashUrl call", src.includes("if (isDashUrl(url, entry)) {") && !src.includes("isDashUrl(url, entry) || (entry.kodi"));
+check("dash routing single streamKind decision", src.includes('const hintKind = kindOverride || streamKind(url, entry)') && src.includes('if (kind === "dash") {') && !src.includes("isDashUrl(url, entry) || (entry.kodi"));
 // Playback lifecycle + resume must NOT sit behind the Media Session
 // guard: Safari/Firefox lack navigator.mediaSession and would lose the
 // stall watchdog, wake lock, position saving and resume entirely.
@@ -532,8 +568,14 @@ check("sleep helpers", sleepRemainingMs(1000, 400) === 600 && sleepRemainingMs(1
 check("sleep timer persisted + select wired", src.includes('storageGet("m3u-sleep-until"') && src.includes('storageSet("m3u-sleep-until"') && src.includes('id="more-sleep"') && src.includes('elx.id === "more-sleep"') && src.includes("applySleepTimer(v)") && shellSrc.includes('id="sleep-chip"'));
 check("sleep timer arms on boot and pauses at expiry", src.includes("armSleepTimer();") && src.includes('setStatus("Sleep timer ended — playback paused", true);') && src.includes('els.video.pause();'));
 check("buffering spinner wired", shellSrc.includes('id="buffering"') && cssSrc.includes("#stage.loading .buffering{display:flex}") && src.includes('els.stage.classList.add("loading")') && src.includes('addEventListener("waiting"') && src.includes('addEventListener("playing", () => {\n    els.stage.classList.remove("loading");'));
+check("spinner clears on playback progress even after waiting/stalled", pbBody.includes('addEventListener("timeupdate", () => {') && pbBody.includes('if (!els.video.paused && !els.video.ended) els.stage.classList.remove("loading");'));
 check("volume slider in controls synced", shellSrc.includes('id="vol-slider"') && src.includes('els.volSlider.addEventListener("input"') && src.includes('els.volSlider.value = String(Math.round(vol * 100))'));
 check("empty-state quick actions", ["empty-open", "empty-sample", "empty-paste"].every((id) => shellSrc.includes('id="' + id + '"')) && src.includes('emptyOpen.addEventListener("click"') && src.includes('emptySample.addEventListener("click"') && src.includes('emptyPaste.addEventListener("click"'));
+// ---- Compatibility overhaul: video/iOS attributes, prefixed fullscreen, old Safari fullscreen API ----
+check("video element has inline/preload attributes for iOS + data saver", /<video[^>]*\bplaysinline\b/.test(shellSrc) && /<video[^>]*\bwebkit-playsinline\b/.test(shellSrc) && /<video[^>]*\bpreload="metadata"/.test(shellSrc));
+check("fullscreen CSS includes vendor-prefixed selectors + backdrop", cssSrc.includes("#stage:-webkit-full-screen") && cssSrc.includes("#stage:-moz-full-screen") && cssSrc.includes("#stage::backdrop"));
+check("iPhone fullscreen falls back to both WebKit method spellings", src.includes("els.video.webkitEnterFullscreen || els.video.webkitEnterFullScreen") && src.includes("root.mozRequestFullScreen") && src.includes("doc.mozCancelFullScreen"));
+check("mobile CSS guards text scaling/overscroll", cssSrc.includes("-webkit-text-size-adjust:100%") && cssSrc.includes("overscroll-behavior:none"));
 
 // ---- DOM-stub boot smoke: run the whole app top-level headlessly, once
 // in a Safari/Firefox-class browser (no navigator.mediaSession) and once
@@ -609,7 +651,7 @@ function makeSandbox(withMediaSession) {
   const loc = { protocol: "https:", pathname: "/" };
   const lsStub = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   const fn = new Function("window", "document", "navigator", "location", "localStorage", "sessionStorage", "requestAnimationFrame",
-    src + '\n;return { state, els, setStatus, stopWatchdog, toggleMute, applyVolume, flushLastPosition };');
+    src + '\n;return { state, els, setStatus, stopWatchdog, toggleMute, applyVolume, flushLastPosition, sniffStreamUrl };');
   const api = fn(win, document, nav, loc, lsStub, lsStub, () => 0);
   return { api, nav, store };
 }
@@ -636,6 +678,19 @@ if (sbNoMs) {
   fireStub(v, "ended");
   check("ended clears position without Media Session", store.get("m3u-last-position") === "");
   api.stopWatchdog();
+  const origFetch = globalThis.fetch;
+  let cancelled = false;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true, status: 200,
+      headers: { get: (k) => String(k).toLowerCase() === "content-type" ? "application/vnd.apple.mpegurl" : null },
+      body: { cancel: async () => { cancelled = true; } }
+    });
+    const probedKind = await api.sniffStreamUrl("https://x/live/user/pass/123");
+    check("sniffStreamUrl classifies HLS response and cancels the body", probedKind === "hls" && cancelled);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 }
 let sbMs = null, sbMsErr = null;
 try { sbMs = makeSandbox(true); } catch (e) { sbMsErr = e; }

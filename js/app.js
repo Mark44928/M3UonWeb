@@ -108,11 +108,12 @@ function channelNo(entry, index) {
 }
 
 function streamFormat(url, entry) {
-  if (isDashUrl(url, entry)) return "DASH";
-  if (isHlsUrl(url)) return "HLS";
-  if (isMpegtsUrl(url)) return "MPEG-TS";
-  if (isFlvUrl(url)) return "FLV";
-  if (isDirectMediaUrl(url)) return "MEDIA";
+  const kind = streamKind(url, entry);
+  if (kind === "dash") return "DASH";
+  if (kind === "hls") return "HLS";
+  if (kind === "mpegts") return "MPEG-TS";
+  if (kind === "flv") return "FLV";
+  if (kind === "media") return "MEDIA";
   return "STREAM";
 }
 
@@ -161,25 +162,125 @@ function unwrapProxiedUrl(url) {
   return s;
 }
 
-function isDashUrl(url, entry) {
-  if (entry && entry.kodi && /mpd|dash/i.test(entry.kodi["inputstream.adaptive.manifest_type"] || "")) return true;
-  return /\.mpd([?#]|$)/i.test(unwrapProxiedUrl(url));
+const MEDIA_EXT_KIND = {
+  m3u8: "hls", mpd: "dash", ts: "mpegts", m2ts: "mpegts", mts: "mpegts",
+  flv: "flv", mp4: "media", m4v: "media", webm: "media", ogg: "media",
+  ogv: "media", mov: "media", m4a: "media", mp3: "media", aac: "media",
+  oga: "media", flac: "media", wav: "media", opus: "media"
+};
+
+function urlPathExtension(url) {
+  const clean = unwrapProxiedUrl(url);
+  let path = clean;
+  try { path = new URL(clean).pathname; } catch (e) { path = clean.split(/[?#]/)[0]; }
+  const m = /\.([a-z0-9]+)$/i.exec(path);
+  return m ? m[1].toLowerCase() : "";
 }
 
-function isHlsUrl(url) {
-  return /\.m3u8([?#]|$)/i.test(unwrapProxiedUrl(url));
+function mediaKindFromExt(ext) {
+  return MEDIA_EXT_KIND[String(ext || "").toLowerCase()] || "";
 }
 
-function isMpegtsUrl(url) {
-  return /\.(ts|m2ts|mts)([?#]|$)/i.test(unwrapProxiedUrl(url));
+function hasTrustedMediaPath(url) {
+  return !!mediaKindFromExt(urlPathExtension(url));
 }
 
-function isFlvUrl(url) {
-  return /\.flv([?#]|$)/i.test(unwrapProxiedUrl(url));
+function queryStreamHint(url) {
+  // Query declarations only break ties when the path has no media extension
+  // (extensionless / .php / .ashx provider URLs); real path extensions win.
+  const clean = unwrapProxiedUrl(url);
+  let q = "";
+  try { q = new URL(clean).search || ""; } catch (e) {
+    const i = clean.indexOf("?");
+    q = i >= 0 ? clean.slice(i) : "";
+  }
+  if (!q) return "";
+  let text = q.toLowerCase();
+  try { text = decodeURIComponent(q).toLowerCase(); } catch (e) { /* keep raw query */ }
+  if (/(?:\.mpd|(?:^|[?&_\-=])(?:mpd|dash)(?:$|[&_\-]))/i.test(text)) return "dash";
+  if (/(?:\.m3u8|(?:^|[?&_\-=])(?:hls|mpegurl)(?:$|[&_\-]))/i.test(text)) return "hls";
+  if (/(?:\.flv|(?:^|[?&_\-=])flv(?:$|[&_\-]))/i.test(text)) return "flv";
+  if (/(?:\.(?:ts|m2ts|mts)|(?:^|[?&_\-=])(?:ts|mpegts|m2ts|mts)(?:$|[&_\-]))/i.test(text)) return "mpegts";
+  if (/(?:\.(?:mp4|m4v|webm|mov|m4a|mp3|aac|ogg|oga|flac|wav|opus)|(?:^|[?&_\-=])(?:mp4|m4v|webm|mov|m4a|mp3|aac|ogg|oga|flac|wav|opus)(?:$|[&_\-]))/i.test(text)) return "media";
+  return "";
 }
 
-function isDirectMediaUrl(url) {
-  return /\.(mp4|m4v|webm|ogg|ogv|mov|m4a|mp3|aac|oga|flac|wav|opus)([?#]|$)/i.test(unwrapProxiedUrl(url));
+function kodiManifestKind(entry) {
+  const t = String((entry && entry.kodi && entry.kodi["inputstream.adaptive.manifest_type"]) || "").trim().toLowerCase();
+  if (!t) return "";
+  if (/mpd|dash/.test(t)) return "dash";
+  if (/m3u8|hls/.test(t)) return "hls";
+  if (/flv/.test(t)) return "flv";
+  if (/mpegts|(^|-)ts($|-)/.test(t)) return "mpegts";
+  return "";
+}
+
+function streamKind(url, entry) {
+  const k = kodiManifestKind(entry);
+  if (k) return k;
+  const extKind = mediaKindFromExt(urlPathExtension(url));
+  if (extKind) return extKind;
+  return queryStreamHint(url);
+}
+
+function isDashUrl(url, entry) { return streamKind(url, entry) === "dash"; }
+function isHlsUrl(url, entry) { return streamKind(url, entry) === "hls"; }
+function isMpegtsUrl(url) { return streamKind(url) === "mpegts"; }
+function isFlvUrl(url) { return streamKind(url) === "flv"; }
+function isDirectMediaUrl(url) { return streamKind(url) === "media"; }
+
+function isLikelyRawTsUrl(url) {
+  const s = unwrapProxiedUrl(url).toLowerCase();
+  return /\/live\/[^/?#]+\/[^/?#]+\/[^/?#]+/i.test(s) || /\/proxy\/ts\//i.test(s) || /\/ts\/stream\//i.test(s) || /[?&](?:output|output_format|format|type)=(?:ts|mpegts|m2ts)(?:&|$)/i.test(s);
+}
+
+// Native HLS is best on Apple WebKit and TV engines; on MSE desktop/Android
+// browsers hls.js is more reliable (Chrome 142+ advertises native HLS via
+// canPlayType but can fail on some manifests).
+function nativeHlsPreferred(ua, nativeHls, hlsOk) {
+  if (!nativeHls) return false;
+  if (!hlsOk) return true;
+  const s = String(ua || "");
+  if (/iPhone|iPad|iPod|AppleTV/i.test(s)) return true;
+  if (/Macintosh/i.test(s) && !/(Chrome|Chromium|Firefox|Edg|OPR|Android)/i.test(s)) return true;
+  return /(?:Tizen|webOS|Web0S|NetCast|HbbTV|SmartTV|Smart-TV|BRAVIA|AFT|Android TV)/i.test(s);
+}
+
+function hasTsSyncBytes(bytes) {
+  if (!bytes || !bytes.length) return false;
+  for (let off = 0; off < 8 && off < bytes.length; off++) {
+    if (bytes[off] !== 0x47) continue;
+    for (const stride of [188, 192, 204]) {
+      if (bytes.length > off + stride && bytes[off + stride] === 0x47) return true;
+    }
+  }
+  return false;
+}
+
+// First-bytes probe for extensionless provider URLs (and for query hints
+// that may lie): HLS manifest, DASH MPD, MPEG-TS sync, FLV header, or ISO-BMFF/
+// WebM/Ogg media. HTML error pages stay unknown instead of reaching a decoder.
+function classifyStreamProbe(contentType, bytes) {
+  const ct = String(contentType || "").toLowerCase();
+  const b = bytes || new Uint8Array(0);
+  if (/dash\+xml|application\/mpd/.test(ct)) return "dash";
+  if (/mpegurl/.test(ct)) return "hls";
+  if (/mp2t|mpeg-?ts/.test(ct)) return "mpegts";
+  if (/x-flv|video\/flv/.test(ct)) return "flv";
+  if (/text\/html|application\/xhtml|javascript/.test(ct)) return "unknown";
+  if (/^(?:video|audio)\//.test(ct)) return "media";
+  if (!b.length) return "unknown";
+  let head = "";
+  for (let i = 0; i < Math.min(96, b.length); i++) head += String.fromCharCode(b[i]);
+  const trimmed = head.replace(/^\uFEFF+/, "").trimStart();
+  if (/^#EXTM3U/i.test(trimmed) || /^#EXT/i.test(trimmed)) return "hls";
+  if (/<MPD\b/i.test(trimmed)) return "dash";
+  if (b.length >= 3 && b[0] === 0x46 && b[1] === 0x4c && b[2] === 0x56) return "flv";
+  if (hasTsSyncBytes(b)) return "mpegts";
+  if (b.length >= 8 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return "media";
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "media";
+  if (b.length >= 4 && b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) return "media";
+  return "unknown";
 }
 
 function isHlsKeyLoadFailure(details) {
@@ -1265,14 +1366,15 @@ function levelSupported(level) {
   // Android devices is often High@L4.x or AC-3 that MSE rejects outright
   // (NotSupportedError). Probe the declared codecs before starting.
   if (!level.videoCodec && !level.audioCodec) return true;
-  if (typeof MediaSource === "undefined" || !MediaSource.isTypeSupported) return true;
+  const MS = (typeof MediaSource !== "undefined" && MediaSource) || (typeof ManagedMediaSource !== "undefined" && ManagedMediaSource) || null;
+  if (!MS || !MS.isTypeSupported) return true;
   if (level.videoCodec && level.audioCodec) {
     // Combined probe first: some MSE stacks accept each codec alone but
     // reject the pair hls.js actually requests.
-    if (MediaSource.isTypeSupported(`video/mp4;codecs="${level.videoCodec},${level.audioCodec}"`)) return true;
+    if (MS.isTypeSupported(`video/mp4;codecs="${level.videoCodec},${level.audioCodec}"`)) return true;
   }
-  if (level.videoCodec && !MediaSource.isTypeSupported(`video/mp4;codecs="${level.videoCodec}"`)) return false;
-  if (level.audioCodec && !MediaSource.isTypeSupported(`audio/mp4;codecs="${level.audioCodec}"`)) return false;
+  if (level.videoCodec && !MS.isTypeSupported(`video/mp4;codecs="${level.videoCodec}"`)) return false;
+  if (level.audioCodec && !MS.isTypeSupported(`audio/mp4;codecs="${level.audioCodec}"`)) return false;
   return true;
 }
 
@@ -1425,16 +1527,99 @@ function retryWithProxy(entry) {
   return true;
 }
 
-function playMpegts(entry, url) {
+async function sniffStreamUrl(url) {
+  // Extensionless / script provider URLs often serve HLS, raw MPEG-TS or
+  // MP4 behind the same path. A tiny CORS GET (aborted after the first 4 KB)
+  // identifies the response instead of guessing from the URL shape alone.
+  if (typeof fetch !== "function") return "";
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = setTimeout(() => { if (ctl) { try { ctl.abort(); } catch (e) {} } }, 3500);
+  let reader = null;
+  try {
+    const res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
+    if (!res || !res.ok) return "";
+    const ct = String((res.headers && typeof res.headers.get === "function" && res.headers.get("content-type")) || "").toLowerCase();
+    const ctKind = classifyStreamProbe(ct, new Uint8Array(0));
+    if (ctKind) {
+      try {
+        if (res.body && typeof res.body.cancel === "function") {
+          const p = res.body.cancel();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      } catch (e) { /* body already closed */ }
+      return ctKind;
+    }
+    const chunks = [];
+    let total = 0;
+    if (res.body && typeof res.body.getReader === "function") {
+      reader = res.body.getReader();
+      while (total < 4096) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (!part.value) continue;
+        const bytes = part.value instanceof Uint8Array ? part.value : new Uint8Array(part.value);
+        chunks.push(bytes);
+        total += bytes.length;
+      }
+      try { await reader.cancel(); } catch (e) { /* stream teardown */ }
+      reader = null;
+    } else if (typeof res.arrayBuffer === "function") {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      chunks.push(buf.slice(0, 4096));
+      total = Math.min(buf.length, 4096);
+    }
+    const bytes = new Uint8Array(Math.min(total, 4096));
+    let off = 0;
+    for (const c of chunks) {
+      if (off >= bytes.length) break;
+      const take = Math.min(bytes.length - off, c.length);
+      bytes.set(c.subarray(0, take), off);
+      off += take;
+    }
+    return classifyStreamProbe(ct, bytes) || "";
+  } catch (e) {
+    return "";
+  } finally {
+    clearTimeout(timer);
+    try { if (reader) reader.cancel(); } catch (e) { /* aborted probe */ }
+  }
+}
+
+function guessUnknownStreamKind(url) {
+  const nativeHls = !!els.video.canPlayType("application/vnd.apple.mpegurl");
+  const hlsOk = typeof Hls !== "undefined" && typeof Hls.isSupported === "function" && Hls.isSupported();
+  const tsOk = typeof mpegts !== "undefined" && typeof mpegts.isSupported === "function" && mpegts.isSupported();
+  if (isLikelyRawTsUrl(url) && tsOk) return "mpegts";
+  if (nativeHlsPreferred(navigator.userAgent || "", nativeHls, hlsOk)) return "hls";
+  if (hlsOk) return "hls";
+  if (nativeHls) return "hls";
+  if (tsOk) return "mpegts";
+  return "media";
+}
+
+function playProbedStream(entry, url, hintKind) {
+  const gen = state._gen;
+  const finish = (kind) => {
+    if (gen !== state._gen) return;
+    const picked = kind || hintKind || guessUnknownStreamKind(url);
+    setStatus("");
+    play(entry, state.current, url, picked || "media");
+  };
+  if (typeof fetch !== "function") { finish(""); return; }
+  setStatus("Detecting stream format…");
+  sniffStreamUrl(url).then((kind) => finish(kind), () => finish(""));
+}
+
+function playMpegts(entry, url, kind) {
   if (typeof mpegts === "undefined" || !mpegts.isSupported()) {
-    failCurrent("This browser cannot play MPEG-TS/FLV streams");
+    failCurrent("This browser cannot play MPEG-TS/FLV streams (needs MediaSource; on iPhone/iPad use iOS 17.1+ or native HLS)");
     return;
   }
   requireProxyNotice(entry, url);
   const myGen = state._gen;
   try {
     mpegtsPlayer = mpegts.createPlayer(
-      { type: isFlvUrl(url) ? "flv" : "mpegts", isLive: true, url },
+      { type: kind === "flv" || isFlvUrl(url) ? "flv" : "mpegts", isLive: true, url },
       {
         enableWorker: true,
         enableStashBuffer: false,
@@ -1459,7 +1644,7 @@ function playMpegts(entry, url) {
   }
 }
 
-function play(entry, idx, urlOverride) {
+function play(entry, idx, urlOverride, kindOverride) {
   flushLastPosition();
   state.current = idx;
   if (!urlOverride) saveLastChannel(entry);
@@ -1477,27 +1662,42 @@ function play(entry, idx, urlOverride) {
   if (entry.vlc && (entry.vlc["http-user-agent"] || entry.vlc["http-referrer"])) {
     setStatus("This stream needs a custom User-Agent/Referer — a browser player cannot send those, so it will likely fail. Direct playback only.");
   }
-  if (isDashUrl(url, entry)) {
-    playDash(entry, url);
-    els.stage.classList.add("playing");
-    renderList();
-    renderNow();
-    return;
-    }
-  if (isMpegtsUrl(url) || isFlvUrl(url)) {
-    playMpegts(entry, url);
+  const hintKind = kindOverride || streamKind(url, entry);
+  if (!kindOverride && !hasTrustedMediaPath(url) && !kodiManifestKind(entry)) {
+    playProbedStream(entry, url, hintKind);
     els.stage.classList.add("playing");
     renderList();
     renderNow();
     if (state.moreOpen) renderMorePanel();
     return;
   }
-  const isHls = isHlsUrl(url);
+  const kind = hintKind || guessUnknownStreamKind(url);
+  if ("disableRemotePlayback" in els.video) els.video.disableRemotePlayback = false;
+  if (kind === "dash") {
+    playDash(entry, url);
+    els.stage.classList.add("playing");
+    renderList();
+    renderNow();
+    return;
+    }
+  if (kind === "mpegts" || kind === "flv") {
+    playMpegts(entry, url, kind);
+    els.stage.classList.add("playing");
+    renderList();
+    renderNow();
+    if (state.moreOpen) renderMorePanel();
+    return;
+  }
+  const isHls = kind === "hls";
   const nativeHls = !!els.video.canPlayType("application/vnd.apple.mpegurl");
   const hlsOk = typeof Hls !== "undefined" && typeof Hls.isSupported === "function" && Hls.isSupported();
   const proxyNeeded = dashNeedsProxy(entry, url) || state._triedProxy;
-  const useNativeHls = isHls && nativeHls && (state._nativeFallback || !hlsOk || !proxyNeeded);
+  const preferNative = nativeHls && (state._nativeFallback || !hlsOk || (nativeHlsPreferred(navigator.userAgent || "", nativeHls, hlsOk) && !proxyNeeded));
+  const useNativeHls = isHls && preferNative;
   if (isHls && !useNativeHls && hlsOk) {
+    // ManagedMediaSource on iOS needs remote playback disabled or AirPlay can
+    // hijack the managed buffer (hls.js handles MMS itself).
+    if ("disableRemotePlayback" in els.video && typeof ManagedMediaSource !== "undefined") els.video.disableRemotePlayback = true;
     // When the manifest came through a proxy (or the stream is
     // http/IP-literal on an https page), hls.js fetches child
     // playlists and segments at their absolute URLs directly and
@@ -1667,6 +1867,7 @@ function play(entry, idx, urlOverride) {
     failCurrent("This browser cannot play HLS (needs MediaSource or native HLS support)");
     return;
   } else {
+    if ("disableRemotePlayback" in els.video) els.video.disableRemotePlayback = false;
     els.video.src = url;
     attemptPlay();
   }
@@ -1898,6 +2099,9 @@ function setupPlaybackEvents() {
   els.video.addEventListener("loadedmetadata", maybeResumePosition);
   els.video.addEventListener("durationchange", maybeResumePosition);
   els.video.addEventListener("timeupdate", () => {
+    // A waiting/stalled event can fire once on a live stream while playback
+    // keeps airing; actual progress (timeupdate) proves it is not buffering.
+    if (!els.video.paused && !els.video.ended) els.stage.classList.remove("loading");
     // Throttle: position-state writes are cheap but timeupdate is ~4Hz.
     const now = Date.now();
     if (!state._posStateAt || now - state._posStateAt >= 1000) {
@@ -2162,32 +2366,55 @@ async function fetchPlaylistWithCap(target, outerSignal) {
   let timeoutSignal = undefined;
   try { timeoutSignal = AbortSignal.timeout(15000); } catch (e) { timeoutSignal = undefined; }
   let signal = outerSignal;
+  let timeoutCtl = null;
+  let timeoutTimer = null;
+  let onOuterAbort = null;
   if (outerSignal && timeoutSignal && typeof AbortSignal.any === "function") {
     try { signal = AbortSignal.any([outerSignal, timeoutSignal]); } catch (e) { signal = outerSignal; }
+  } else if (outerSignal && typeof AbortController !== "undefined") {
+    // Older Safari/Firefox lack AbortSignal.any: link the outer abort to the
+    // per-attempt timeout controller so a superseded load still stops.
+    timeoutCtl = new AbortController();
+    timeoutTimer = setTimeout(() => { try { timeoutCtl.abort(); } catch (e) {} }, 15000);
+    onOuterAbort = () => { try { timeoutCtl.abort(); } catch (e) {} };
+    if (outerSignal.aborted) onOuterAbort();
+    else if (typeof outerSignal.addEventListener === "function") outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    signal = timeoutCtl.signal;
   } else if (timeoutSignal) {
     signal = timeoutSignal;
+  } else if (typeof AbortController !== "undefined") {
+    // Older Safari/Firefox lack AbortSignal.timeout: keep the same 15s
+    // per-attempt ceiling with a manual controller and clear the timer.
+    timeoutCtl = new AbortController();
+    timeoutTimer = setTimeout(() => { try { timeoutCtl.abort(); } catch (e) {} }, 15000);
+    signal = timeoutCtl.signal;
   }
-  const res = await fetch(target, signal ? { signal } : undefined);
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const len = Number(res.headers.get("content-length") || 0);
-  if (len > MAX_PLAYLIST_BYTES) throw new Error("playlist too large");
-  if (res.body && typeof res.body.getReader === "function") {
-    const reader = res.body.getReader();
-    const chunks = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > MAX_PLAYLIST_BYTES) { try { reader.cancel(); } catch (e) {} throw new Error("playlist too large"); }
-      chunks.push(value);
+  try {
+    const res = await fetch(target, signal ? { signal } : undefined);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const len = Number(res.headers.get("content-length") || 0);
+    if (len > MAX_PLAYLIST_BYTES) throw new Error("playlist too large");
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_PLAYLIST_BYTES) { try { reader.cancel(); } catch (e) {} throw new Error("playlist too large"); }
+        chunks.push(value);
+      }
+      const buf = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) { buf.set(c, off); off += c.length; }
+      return new TextDecoder().decode(buf);
     }
-    const buf = new Uint8Array(total);
-    let off = 0;
-    for (const c of chunks) { buf.set(c, off); off += c.length; }
-    return new TextDecoder().decode(buf);
+    return await res.text();
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (outerSignal && onOuterAbort && typeof outerSignal.removeEventListener === "function") outerSignal.removeEventListener("abort", onOuterAbort);
   }
-  return await res.text();
 }
 
 async function loadFromUrl(url) {
@@ -2815,13 +3042,14 @@ function requestStageFullscreen() {
   // to video webkit fullscreen (iPhone Safari, which cannot
   // fullscreen arbitrary elements).
   const root = els.stage || document.documentElement;
-  const req = root.requestFullscreen || root.webkitRequestFullscreen;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen || root.mozRequestFullScreen || root.msRequestFullscreen;
   if (req) {
     const p = req.call(root);
     if (p && p.catch) p.catch(() => setStatus("Fullscreen is not available here"));
     return true;
   }
-  if (els.video.webkitEnterFullscreen) { els.video.webkitEnterFullscreen(); return true; }
+  const enterVideo = els.video.webkitEnterFullscreen || els.video.webkitEnterFullScreen;
+  if (typeof enterVideo === "function") { enterVideo.call(els.video); return true; }
   return false;
 }
 
@@ -2997,8 +3225,8 @@ if (els.helpPanel) els.helpPanel.addEventListener("click", (ev) => {
 
 function toggleFullscreenSafe() {
   const doc = document;
-  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-    const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+  if (doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement) {
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen || doc.mozCancelFullScreen || doc.msExitFullscreen;
     if (exit) { const p = exit.call(doc); if (p && p.catch) p.catch(() => {}); }
     return;
   }
