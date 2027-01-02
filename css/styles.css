@@ -201,3 +201,73 @@ section{display:flex;flex-direction:column;min-height:0;min-width:0}
 .combo-rm:hover{color:var(--danger)}
 .combo-empty{padding:.7rem .6rem;color:var(--muted);font-size:.88rem;text-align:center}
 @media(pointer:coarse){.combo-item{min-height:48px}.combo-rm{min-height:48px;min-width:48px}}
+
+/* ---- v2.0 Overhaul: TV-first shell, channel numbers and playback feedback ---- */
+:root{--radius:14px;--radius-sm:10px;--shadow-1:0 10px 30px rgba(0,0,0,.28);--shadow-2:0 18px 50px rgba(0,0,0,.44)}
+html{color-scheme:dark}
+body{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:radial-gradient(1100px 520px at 100% -10%,var(--panel2),transparent 62%),var(--bg);letter-spacing:.005em}
+header{padding:.62rem 1rem;background:var(--panel);box-shadow:0 1px 0 rgba(255,255,255,.045),0 8px 26px rgba(0,0,0,.24);position:relative;z-index:6}
+header h1{display:flex;align-items:center;gap:.45rem;font-weight:800;letter-spacing:-.025em}
+header h1::before{content:"";width:.56rem;height:.56rem;border-radius:50%;background:var(--accent2);box-shadow:0 0 14px var(--accent2)}
+header h1 span{background:linear-gradient(90deg,var(--accent2),var(--fg));-webkit-background-clip:text;background-clip:text;color:transparent}
+button,.ctl-link{border-radius:var(--radius-sm);background:linear-gradient(180deg,var(--panel2),var(--panel));box-shadow:0 1px 0 rgba(255,255,255,.035);transition:border-color .15s,background .15s,transform .15s,box-shadow .15s}
+button:hover,.ctl-link:hover{transform:translateY(-1px);box-shadow:0 5px 16px rgba(0,0,0,.24)}
+button:active,.ctl-link:active{transform:translateY(0)}
+button.on{background:var(--accent);border-color:var(--accent2);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 5px 16px rgba(0,0,0,.26)}
+.chan-no{flex:none;min-width:2.15em;padding:.16rem .38rem;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);font-size:.7rem;font-weight:800;font-variant-numeric:tabular-nums;text-align:center;letter-spacing:.02em}
+.chan.active .chan-no{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3);color:#fff}
+#list{padding:.65rem .65rem 1.25rem;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#list::-webkit-scrollbar{width:8px}
+#list::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px}
+.chan{border-radius:12px;transition:background .15s,border-color .15s,box-shadow .15s}
+.chan:hover{background:var(--panel2);border-color:var(--line)}
+.chan.active{background:linear-gradient(90deg,var(--accent),var(--panel2) 150%);border-color:var(--accent2);box-shadow:inset 3px 0 0 var(--accent2),0 6px 18px rgba(0,0,0,.22)}
+.chan.active:hover{background:linear-gradient(90deg,var(--accent),var(--panel2) 150%)}
+.chan.active .chan-name{font-weight:700}
+.logo{border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);border-radius:8px}
+.logo.ph{box-shadow:none}
+.group-head{border-radius:8px;letter-spacing:.055em;font-size:.76rem}
+.group-head:hover{background:var(--panel2);border-color:var(--line)}
+#count{font-size:.78rem;letter-spacing:.02em;padding:.55rem .9rem .35rem}
+#stage{background:radial-gradient(ellipse at 50% 35%,var(--panel) 0%,#040404 72%);box-shadow:inset 0 0 120px rgba(0,0,0,.55)}
+#stage video{object-fit:contain}
+[data-fit="cover"] #stage video,[data-fit="cover"] #player{object-fit:cover}
+.buffering{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:3}
+#stage.loading .buffering{display:flex}
+.buffering span{width:46px;height:46px;border-radius:50%;border:3px solid rgba(255,255,255,.18);border-top-color:var(--accent2);animation:m3u-spin .85s linear infinite;box-shadow:0 0 24px rgba(0,0,0,.45)}
+@keyframes m3u-spin{to{transform:rotate(360deg)}}
+#empty-state{background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow-2);padding:1.8rem 1.5rem;max-width:560px}
+#empty-state h2{font-size:1.45rem;letter-spacing:-.02em;margin:.1rem 0 .6rem}
+#empty-state p{color:var(--muted)}
+#empty-state code{background:var(--panel2);border:1px solid var(--line);padding:.1rem .4rem}
+.empty-actions{display:flex;gap:.55rem;justify-content:center;flex-wrap:wrap;margin:1rem 0 .35rem}
+.empty-actions button{font-weight:700}
+.controls{background:linear-gradient(180deg,var(--panel),var(--panel2));box-shadow:0 -12px 32px rgba(0,0,0,.24);position:relative;z-index:2}
+.controls button{flex:none}
+#now-title{letter-spacing:-.01em}
+#now-meta{opacity:.85}
+.badge{display:inline-flex;align-items:center;font-size:.65rem;font-weight:800;letter-spacing:.08em;padding:.2rem .45rem;border-radius:6px;background:var(--panel2);border:1px solid var(--line);color:var(--accent2);white-space:nowrap;flex:none}
+.badge[hidden]{display:none}
+.chip{display:inline-flex;align-items:center;font-size:.75rem;font-weight:700;padding:.2rem .5rem;border-radius:999px;background:var(--panel2);border:1px solid var(--accent2);color:var(--accent2);white-space:nowrap;flex:none}
+.chip[hidden]{display:none}
+.vol-slider{width:92px;accent-color:var(--accent2);cursor:pointer;flex:none}
+#status{background:transparent;font-weight:600;padding:0 1rem .55rem}
+#status:empty{display:none}
+#more-panel,#help-panel{background:var(--panel);box-shadow:inset 0 1px 0 rgba(255,255,255,.03);max-height:44vh;overflow-y:auto;scrollbar-width:thin}
+#more-panel .more-head strong,#help-panel .more-head strong{letter-spacing:.02em}
+.more-actions button{border-radius:9px}
+.more-note{padding:0 .1rem}
+.combo-list{box-shadow:var(--shadow-2);border-radius:12px;padding:.45rem}
+.combo-item,.combo-rm{border-radius:8px}
+.side-tools{padding:.75rem}
+#sidebar{box-shadow:8px 0 28px rgba(0,0,0,.16)}
+@media(min-width:840px){#sidebar-rail{box-shadow:8px 0 24px rgba(0,0,0,.12)}}
+@media(max-width:599px){
+  .controls{padding-bottom:calc(3.4rem + env(safe-area-inset-bottom,0px))}
+  #sheet-peek{box-shadow:0 -10px 30px rgba(0,0,0,.38);background:var(--panel)}
+  #empty-state{padding:1.35rem 1rem}
+  .vol-slider{width:78px}
+}
+@media(max-width:420px){.vol-slider{width:70px}#now-kind{display:none}}
+[data-view="grid"] .chan-no{position:absolute;top:.35rem;left:.35rem;min-width:0;z-index:1}
+[data-view="grid"] .star{top:.35rem;right:.3rem}

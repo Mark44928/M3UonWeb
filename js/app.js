@@ -51,6 +51,7 @@ function parseM3U(text, base) {
         group: (meta ? meta.group : "") || pendingGroup || "",
         logo: meta ? meta.logo : "",
         tvgId: meta ? meta.tvgId : "",
+        chno: meta ? meta.chno : "",
         duration: meta ? (meta.duration || "-1") : "-1",
         vlc: pendingVlc || null,
         kodi: pendingKodi || null
@@ -96,8 +97,41 @@ function parseExtinf(line) {
     group: attrs["group-title"] || "",
     logo: attrs["tvg-logo"] || "",
     tvgId: attrs["tvg-id"] || "",
+    chno: attrs["tvg-chno"] || attrs["ch-number"] || "",
     duration
   };
+}
+
+function channelNo(entry, index) {
+  const raw = entry && entry.chno != null ? String(entry.chno).trim() : "";
+  return raw || String((Number(index) || 0) + 1);
+}
+
+function streamFormat(url, entry) {
+  if (isDashUrl(url, entry)) return "DASH";
+  if (isHlsUrl(url)) return "HLS";
+  if (isMpegtsUrl(url)) return "MPEG-TS";
+  if (isFlvUrl(url)) return "FLV";
+  if (isDirectMediaUrl(url)) return "MEDIA";
+  return "STREAM";
+}
+
+function streamVodLabel(entry) {
+  const d = Number(entry && entry.duration);
+  return Number.isFinite(d) && d > 0 ? "VOD" : "LIVE";
+}
+
+function sleepRemainingMs(until, now) {
+  const u = Number(until) || 0;
+  const n = now == null ? Date.now() : Number(now);
+  return u > n ? u - n : 0;
+}
+
+function formatSleepLeft(ms) {
+  const mins = Math.ceil(Math.max(0, Number(ms) || 0) / 60000);
+  if (!mins) return "";
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h ? h + "h" + (m ? " " + m + "m" : "") : m + "m";
 }
 
 function guessName(url) {
@@ -227,6 +261,7 @@ function exportM3U(entries) {
   for (const e of entries) {
     const attrs = [];
     if (e.tvgId) attrs.push(`tvg-id="${sanitizeM3UValue(e.tvgId)}"`);
+    if (e.chno) attrs.push(`tvg-chno="${sanitizeM3UValue(e.chno)}"`);
     if (e.logo) attrs.push(`tvg-logo="${sanitizeM3UValue(e.logo)}"`);
     if (e.group) attrs.push(`group-title="${sanitizeM3UValue(e.group)}"`);
     const dur = /^-?\d+$/.test(String(e.duration || "-1")) ? String(e.duration) : "-1";
@@ -261,9 +296,21 @@ function groupEntries(entries, sortMode) {
   const grouped = Array.from(ordered.entries());
   // Default: groups A-Z, channels in playlist order. "az": sort channels
   // inside each group too. "group-order": keep first-seen group order.
-  if (sortMode !== "group-order" && sortMode !== "reverse") grouped.sort((a, b) => a[0].localeCompare(b[0]));
-  if (sortMode === "az") {
-    for (const [, items] of grouped) items.sort((a, b) => a.name.localeCompare(b.name));
+  // "number": sort channels by tvg-chno (missing numbers last), and
+  // groups by their lowest channel number.
+  if (sortMode === "number") {
+    const noOf = (e) => {
+      const n = Number(e && e.chno);
+      return Number.isFinite(n) && n > 0 ? n : 1e12;
+    };
+    const minNo = (items) => items.reduce((m, e) => Math.min(m, noOf(e)), 1e12);
+    grouped.sort((a, b) => (minNo(a[1]) - minNo(b[1])) || a[0].localeCompare(b[0]));
+    for (const [, items] of grouped) items.sort((a, b) => noOf(a) - noOf(b));
+  } else {
+    if (sortMode !== "group-order" && sortMode !== "reverse") grouped.sort((a, b) => a[0].localeCompare(b[0]));
+    if (sortMode === "az") {
+      for (const [, items] of grouped) items.sort((a, b) => a.name.localeCompare(b.name));
+    }
   }
   return grouped;
 }
@@ -404,6 +451,10 @@ const state = {
   muted: storageGet("m3u-muted", "0") === "1",
   gestures: storageGet("m3u-gestures", "1") !== "0",
   sidebarHidden: storageGet("m3u-sidebar", "shown") === "hidden",
+  fitMode: storageGet("m3u-fit", "contain") === "cover" ? "cover" : "contain",
+  sleepUntil: Number(storageGet("m3u-sleep-until", "0")) || 0,
+  sleepSetMinutes: Number(storageGet("m3u-sleep-min", "0")) || 0,
+  _sleepTimer: null,
   sidebarOverlayOpen: false,
   moreOpen: false,
   helpOpen: false,
@@ -470,6 +521,10 @@ const els = {
   externalBtn: el("external-btn"),
   sortSel: el("sort-sel"),
   viewBtn: el("view-btn"),
+  fitBtn: el("fit-btn"),
+  volSlider: el("vol-slider"),
+  sleepChip: el("sleep-chip"),
+  nowKind: el("now-kind"),
   helpPanel: el("help-panel")
 };
 
@@ -767,12 +822,13 @@ function foldText(s) {
 
 function visibleEntries() {
   const q = foldText(state.filterText);
+  const indexOf = q ? new Map(state.entries.map((e, i) => [e, i])) : null;
   return state.entries.filter((e) => {
     if (state._favOnly && !state.favorites.has(keyOf(e))) return false;
     if (state.filterGroup && (e.group || "Ungrouped") !== state.filterGroup) return false;
     if (isHiddenEntry(e)) return false;
     if (!q) return true;
-    return foldText(e.name).includes(q) || foldText(e.group).includes(q) || foldText(e.url).includes(q);
+    return foldText(e.name).includes(q) || foldText(e.group).includes(q) || foldText(e.url).includes(q) || foldText(channelNo(e, indexOf.get(e))).includes(q);
   });
 }
 
@@ -833,7 +889,7 @@ function renderList() {
         const active = idx === state.current ? " active" : "";
         const fav = state.favorites.has(keyOf(e)) ? " fav" : "";
         const logo = state.showLogos ? logoHtml(e, isGridView() ? "logo-lg" : "") : `<span class="logo ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
-        html += `<button class="chan${active}${fav}" data-idx="${idx}">${logo}<span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
+        html += `<button class="chan${active}${fav}" data-idx="${idx}" data-chno="${escapeHtml(channelNo(e, idx))}">${logo}<span class="chan-no" aria-hidden="true">${escapeHtml(channelNo(e, idx))}</span><span class="chan-name">${escapeHtml(e.name)}</span><span class="star">${state.favorites.has(keyOf(e)) ? "★" : "☆"}</span></button>`;
       }
       html += `</div>`;
     }
@@ -900,6 +956,7 @@ function renderNow() {
   if (!e) {
     els.nowTitle.textContent = "Nothing playing";
     els.nowMeta.textContent = state.entries.length ? "Pick a channel from the list" : "Load an M3U playlist to begin";
+    if (els.nowKind) { els.nowKind.textContent = ""; els.nowKind.hidden = true; }
     els.favBtn.disabled = true;
     if (els.nowLogo) els.nowLogo.innerHTML = "";
     if (els.shareBtn) els.shareBtn.disabled = true;
@@ -915,6 +972,10 @@ function renderNow() {
   if (els.sheetNowLogo) els.sheetNowLogo.innerHTML = state.showLogos ? logoHtml(e, "logo-sm") : `<span class="logo logo-sm ph" aria-hidden="true">${escapeHtml(logoInitials(e.name))}</span>`;
   els.nowTitle.textContent = e.name;
   els.nowMeta.textContent = e.group ? `${e.group} · ${e.url}` : e.url;
+  if (els.nowKind) {
+    els.nowKind.textContent = streamFormat(e.url, e) + " · " + streamVodLabel(e);
+    els.nowKind.hidden = false;
+  }
   announceNow(e);
   els.favBtn.disabled = false;
   els.favBtn.textContent = state.favorites.has(keyOf(e)) ? "★ Favorited" : "☆ Favorite";
@@ -1096,7 +1157,7 @@ function renderMorePanel() {
     `<option value="${t.id}"${t.selected ? " selected" : ""}>${escapeHtml(t.label)}${t.lang ? " (" + escapeHtml(t.lang) + ")" : ""}</option>`).join("");
   let html = `<div class="more-head"><strong>More options</strong><button type="button" class="hist-rm" id="more-close" aria-label="Close options">×</button></div>`;
   if (e) {
-    html += `<div class="more-row"><span class="more-label">Channel</span><span class="more-val">${escapeHtml(e.name)}</span></div>`;
+    html += `<div class="more-row"><span class="more-label">Channel</span><span class="more-val">#${escapeHtml(channelNo(e, state.current))} · ${escapeHtml(e.name)}</span></div>`;
     html += `<div class="more-actions">`;
     html += `<button type="button" id="more-external">Open in external player</button>`;
     html += `<button type="button" id="more-hide-chan">Hide channel</button>`;
@@ -1126,6 +1187,12 @@ function renderMorePanel() {
     + `<button type="button" id="more-sidebar" class="${state.sidebarHidden ? "on" : ""}" aria-pressed="${state.sidebarHidden}">${state.sidebarHidden ? "Sidebar hidden" : "Hide sidebar"}</button>`
     + `</span></div>`;
   html += `<div class="more-row"><span class="more-label">Volume</span><input type="range" id="more-volume" min="0" max="100" step="5" value="${Math.round((isFinite(state.volume) ? state.volume : 0.7) * 100)}" aria-label="Volume"></div>`;
+  const sleepActive = sleepRemainingMs(state.sleepUntil) > 0 ? state.sleepSetMinutes : 0;
+  const sleepVals = [0, 15, 30, 60, 90];
+  if (sleepActive && !sleepVals.includes(sleepActive)) sleepVals.push(sleepActive);
+  sleepVals.sort((a, b) => a - b);
+  html += `<label class="more-row"><span class="more-label">Sleep timer</span><select id="more-sleep" aria-label="Sleep timer">${sleepVals.map((m) => `<option value="${m}"${m === sleepActive ? " selected" : ""}>${m ? m + " min" : "Off"}</option>`).join("")}</select></label>`;
+  if (sleepActive) html += `<p class="more-note">Pauses playback in ${escapeHtml(formatSleepLeft(sleepRemainingMs(state.sleepUntil)))} — keep the tab open.</p>`;
   html += `<div class="more-actions">`;
   if (_installPrompt) html += `<button type="button" id="more-install">Install app</button>`;
   if (hiddenN > 0) html += `<button type="button" id="more-unhide">Show hidden (${hiddenN})</button>`;
@@ -1401,6 +1468,7 @@ function play(entry, idx, urlOverride) {
   if (!urlOverride) { state._triedProxy = false; state._proxyIdx = 0; state._recoverCount = 0; state._recoverAt = 0; state._netRetryAt = 0; state._stallRecoveries = 0; }
   const url = urlOverride || entry.url;
   stopPlayback();
+  els.stage.classList.add("loading");
   els.video.removeAttribute("src");
   requireProxyNotice(entry, url);
   if (entry.vlc && (entry.vlc["http-user-agent"] || entry.vlc["http-referrer"])) {
@@ -1713,6 +1781,7 @@ function failCurrent(reason) {
 }
 
 function stopPlayback() {
+  if (els.stage) els.stage.classList.remove("loading");
   state.qualityPin = -1;
   state._qualityPlaying = -1;
   if (hls) { try { hls.destroy(); } catch (e) { /* already torn down */ } hls = null; }
@@ -1800,6 +1869,7 @@ function updateMediaPositionState() {
 // wake lock, or resume.
 function setupPlaybackEvents() {
   els.video.addEventListener("playing", () => {
+    els.stage.classList.remove("loading");
     state._recoverCount = 0;
     state._stallRecoveries = 0;
     // Real progress also satisfies the fail-idempotency guard
@@ -1807,7 +1877,12 @@ function setupPlaybackEvents() {
     startWatchdog();
     acquireWakeLock();
   });
-  els.video.addEventListener("pause", () => { releaseWakeLock(); });
+  els.video.addEventListener("waiting", () => els.stage.classList.add("loading"));
+  els.video.addEventListener("stalled", () => els.stage.classList.add("loading"));
+  els.video.addEventListener("canplay", () => els.stage.classList.remove("loading"));
+  els.video.addEventListener("emptied", () => els.stage.classList.remove("loading"));
+  els.video.addEventListener("error", () => els.stage.classList.remove("loading"));
+  els.video.addEventListener("pause", () => { els.stage.classList.remove("loading"); releaseWakeLock(); });
   els.video.addEventListener("loadedmetadata", maybeResumePosition);
   els.video.addEventListener("durationchange", maybeResumePosition);
   els.video.addEventListener("timeupdate", () => {
@@ -2316,6 +2391,7 @@ function applyVolume(v, keepMuted) {
   storageSet("m3u-volume", String(vol));
   const slider = document.getElementById("more-volume");
   if (slider && document.activeElement !== slider) slider.value = String(Math.round(vol * 100));
+  if (els.volSlider && document.activeElement !== els.volSlider) els.volSlider.value = String(Math.round(vol * 100));
   syncMuteBtn();
 }
 
@@ -2359,10 +2435,86 @@ function applyViewMode(mode) {
 }
 
 function applySortMode(mode) {
-  state.sortMode = ["playlist", "az", "group-order", "reverse"].includes(mode) ? mode : "playlist";
+  state.sortMode = ["playlist", "az", "group-order", "reverse", "number"].includes(mode) ? mode : "playlist";
   storageSet("m3u-sort", state.sortMode);
   if (els.sortSel) els.sortSel.value = state.sortMode;
   renderList();
+}
+
+function applyFitMode(mode, opts) {
+  state.fitMode = mode === "cover" ? "cover" : "contain";
+  document.documentElement.setAttribute("data-fit", state.fitMode === "cover" ? "cover" : "contain");
+  if (els.video) els.video.style.objectFit = state.fitMode;
+  storageSet("m3u-fit", state.fitMode);
+  if (els.fitBtn) {
+    els.fitBtn.textContent = state.fitMode === "cover" ? "⛶ Fill" : "⛶ Fit";
+    els.fitBtn.setAttribute("aria-pressed", state.fitMode === "cover" ? "true" : "false");
+    els.fitBtn.classList.toggle("on", state.fitMode === "cover");
+  }
+  if (!(opts && opts.silent)) setStatus(state.fitMode === "cover" ? "Zoomed to fill" : "Zoomed to fit");
+}
+
+function stopSleepTimer() {
+  if (state._sleepTimer) { clearInterval(state._sleepTimer); state._sleepTimer = null; }
+}
+
+function updateSleepChip() {
+  if (!els.sleepChip) return;
+  const ms = sleepRemainingMs(state.sleepUntil);
+  const text = ms > 0 ? "⏱ " + formatSleepLeft(ms) : "";
+  els.sleepChip.textContent = text;
+  els.sleepChip.hidden = !text;
+}
+
+function armSleepTimer() {
+  stopSleepTimer();
+  if (!state.sleepUntil || sleepRemainingMs(state.sleepUntil) <= 0) {
+    if (state.sleepUntil) {
+      state.sleepUntil = 0;
+      state.sleepSetMinutes = 0;
+      storageSet("m3u-sleep-until", "0");
+      storageSet("m3u-sleep-min", "0");
+    }
+    updateSleepChip();
+    return;
+  }
+  state._sleepTimer = setInterval(() => {
+    if (sleepRemainingMs(state.sleepUntil) > 0) { updateSleepChip(); return; }
+    stopSleepTimer();
+    state.sleepUntil = 0;
+    state.sleepSetMinutes = 0;
+    storageSet("m3u-sleep-until", "0");
+    storageSet("m3u-sleep-min", "0");
+    updateSleepChip();
+    try { els.video.pause(); } catch (e) { /* already stopped */ }
+    if (state.moreOpen) renderMorePanel();
+    setStatus("Sleep timer ended — playback paused", true);
+  }, 5000);
+  updateSleepChip();
+}
+
+function applySleepTimer(minutes, opts) {
+  const mins = Math.max(0, Math.round(Number(minutes) || 0));
+  stopSleepTimer();
+  if (mins > 0) {
+    state.sleepSetMinutes = mins;
+    state.sleepUntil = Date.now() + mins * 60000;
+    storageSet("m3u-sleep-until", String(state.sleepUntil));
+    storageSet("m3u-sleep-min", String(mins));
+    armSleepTimer();
+  } else {
+    state.sleepUntil = 0;
+    state.sleepSetMinutes = 0;
+    storageSet("m3u-sleep-until", "0");
+    storageSet("m3u-sleep-min", "0");
+    updateSleepChip();
+  }
+  if (state.moreOpen) renderMorePanel();
+  if (!(opts && opts.silent)) setStatus(mins > 0 ? "Sleep timer set for " + formatSleepLeft(mins * 60000) : "Sleep timer off");
+}
+
+function toggleZoomFit() {
+  applyFitMode(state.fitMode === "cover" ? "contain" : "cover");
 }
 
 if (els.moreBtn) els.moreBtn.addEventListener("click", () => setMoreOpen(!state.moreOpen));
@@ -2425,6 +2577,7 @@ if (els.morePanel) {
       setQualityLevel(isAuto ? -1 : idx);
     }
     else if (elx.id === "more-volume") applyVolume(v / 100);
+    else if (elx.id === "more-sleep") applySleepTimer(v);
   });
   els.morePanel.addEventListener("input", (ev) => {
     if (ev.target && ev.target.id === "more-volume") applyVolume(Number(ev.target.value) / 100);
@@ -2491,6 +2644,8 @@ els.favBtn.addEventListener("click", () => {
 if (els.shareBtn) els.shareBtn.addEventListener("click", () => shareCurrent());
 if (els.sortSel) els.sortSel.addEventListener("change", () => applySortMode(els.sortSel.value));
 if (els.viewBtn) els.viewBtn.addEventListener("click", () => applyViewMode(state.viewMode === "grid" ? "list" : "grid"));
+if (els.fitBtn) els.fitBtn.addEventListener("click", toggleZoomFit);
+if (els.volSlider) els.volSlider.addEventListener("input", () => applyVolume(Number(els.volSlider.value) / 100));
 
 el("open-file").addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", async () => {
@@ -2588,6 +2743,7 @@ document.addEventListener("keydown", (ev) => {
   }
   else if (ev.key === "f" || ev.key === "F") toggleFullscreenSafe();
   else if (ev.key === "p" || ev.key === "P") togglePipSafe();
+  else if (ev.key === "z" || ev.key === "Z") toggleZoomFit();
   else if (ev.key === "?") setHelpOpen(!state.helpOpen);
 });
 
@@ -2633,6 +2789,11 @@ https://playertest.longtailvideo.com/adaptive/bipbop/gear4/prog_index.m3u8
 https://test-streams.mux.dev/x36xhzz/url_2/193039199_mp4_h264_aac_ld_7.m3u8`;
   loadFromText(sample, "Sample playlist");
 });
+
+const emptyOpen = el("empty-open"), emptySample = el("empty-sample"), emptyPaste = el("empty-paste");
+if (emptyOpen) emptyOpen.addEventListener("click", () => els.fileInput.click());
+if (emptySample) emptySample.addEventListener("click", () => el("sample-btn").click());
+if (emptyPaste) emptyPaste.addEventListener("click", () => el("paste-btn").click());
 
 const THEMES = ["default", "greenit", "bluney", "yellen", "mono"];
 
@@ -2814,8 +2975,8 @@ function setHelpOpen(open) {
   if (els.helpPanel) {
     els.helpPanel.hidden = !open;
     if (open) els.helpPanel.innerHTML = `<div class="more-head"><strong>Keyboard &amp; gestures</strong><button type="button" class="hist-rm" id="help-close" aria-label="Close help">×</button></div>`
-      + `<p class="more-note">Space play/pause · ←/→ or J/K previous/next channel · ↑/↓ volume · M mute · F fullscreen · P picture-in-picture · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
-      + `<p class="more-note">On the video: tap play/pause, swipe left/right changes channel, swipe up/down volume, long-press zooms to fill. Swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Gestures can be turned off in More options.</p>`;
+      + `<p class="more-note">Space play/pause · ←/→ or J/K previous/next channel · ↑/↓ volume · M mute · F fullscreen · P picture-in-picture · Z fit/fill · Ctrl/Cmd+B hide/show sidebar · ? this help</p>`
+      + `<p class="more-note">On the video: tap play/pause, swipe left/right changes channel, swipe up/down volume, long-press toggles fit/fill. Swipe from the left edge opens the channel list. On phones, swipe up on the bottom bar for channels. Sleep timer lives in More options; gestures can be turned off there too.</p>`;
   }
 }
 if (els.helpPanel) els.helpPanel.addEventListener("click", (ev) => {
@@ -2942,14 +3103,6 @@ function togglePipSafe() {
   els.stage.addEventListener("pointercancel", endPointer, { passive: true });
   els.stage.addEventListener("contextmenu", (ev) => { if (ev.target === v) ev.preventDefault(); });
 })();
-
-function toggleZoomFit() {
-  const fit = els.video.style.objectFit === "cover" ? "contain" : "cover";
-  els.video.style.objectFit = fit;
-  setStatus(fit === "cover" ? "Zoomed to fill" : "Zoomed to fit");
-  clearTimeout(toggleZoomFit._t);
-  toggleZoomFit._t = setTimeout(() => { els.video.style.objectFit = ""; }, 4000);
-}
 
 // PWA install prompt (Android Chrome): capture, offer via status once.
 let _installPrompt = null;
@@ -3080,7 +3233,9 @@ if (els.sortSel) els.sortSel.value = state.sortMode;
 applyVolume(state.volume, true);
 els.video.muted = state.muted;
 syncMuteBtn();
+applyFitMode(state.fitMode, { silent: true });
 applySidebarHidden(state.sidebarHidden, { silent: true });
+armSleepTimer();
 renderGroups();
 renderList();
 renderFetchHistory();

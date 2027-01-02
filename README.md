@@ -16,14 +16,15 @@ It is a static PWA. One `index.html` holds the CSS and JS inline (synced from `c
 ## Features
 
 - Four ways in: file picker, drag and drop, clipboard paste, or a URL fetch
-- Full `#EXTINF` parsing: channel name (with `tvg-name` fallback), `group-title`, `tvg-logo`, `tvg-id`, plus `#EXTVLCOPT`/`#KODIPROP` options and `#EXTGRP` wherever they appear around the tag
+- Full `#EXTINF` parsing: channel name (with `tvg-name` fallback), `group-title`, `tvg-logo`, `tvg-id`, `tvg-chno`/`ch-number`, plus `#EXTVLCOPT`/`#KODIPROP` options and `#EXTGRP` wherever they appear around the tag. Channel numbers appear on every row, are searchable, and can drive the **Channel number** sort (groups and channels ordered by their lowest assigned number)
 - Channels grouped into collapsible categories (collapsed by default, remembered per group), with search, a group filter, and logos that fall back to initials. Favorites (★) persist in `localStorage`; channels and groups can be hidden from the ⋮ More panel
 - Recent playlists live in the URL bar dropdown (focus or type to filter, ↑/↓ plus Enter, × per item, Clear all). Channel search stays a plain live filter with a clear button
 - Playback picks an engine per stream: native HLS on browsers that report HLS support (Safari, Android Chrome) unless a proxy is needed or hls.js is the only option, hls.js otherwise on MSE/ManagedMediaSource browsers, DASH (`.mpd`) through dash.js, MPEG-TS (`.ts`, `.m2ts`, `.mts`) and `.flv` through mpegts.js, and plain media (`.mp4`, `.webm`, audio) through the native `<video>`. Browsers that support none of these get a clear message instead of a hang
 - Recovers from bad streams: codec-probed rendition start, hls.js media-error recovery with level step-down, DASH errors handled by code, a 12s stall watchdog with a recovery ladder, a proxy walk for blocked streams (manifest plus every segment request, including https segments that lack CORS headers), and auto-skip for dead channels (toggleable, one pass only)
-- Built for Android: Media Session (notification and headset controls), Screen Wake Lock while playing, Picture-in-Picture, muted autoplay with tap-to-unmute, swipe gestures for channel/volume/double-tap, a hideable sidebar (rail on desktop, drawer or sheet on phones and tablets), and screen-reader announcements on channel change
-- Prev / next / shuffle and a visible mute toggle in the control bar. Keyboard: `Space` play-pause, `←`/`→` or `J`/`K` step channels, `↑`/`↓` volume, `M` mute, `F` fullscreen, `P` PiP, `Ctrl/Cmd+B` sidebar, `?` help
-- Everything persists across restarts: theme, view (grid/list), sort, sidebar, logos, gestures, proxy, auto-skip, shuffle, volume/mute, favorites, hidden and collapsed groups, playlist history. The last fetched playlist reloads on its own and resumes at its last channel, plus the playback position for VOD
+- Overhauled TV-first interface: gradient header, card-style channel rows with number pills, a stage glow and buffering spinner, a format/VOD-LIVE badge in the control bar, quick-action buttons on the empty state, a volume slider in the controls, and polished More/help panels across all five themes
+- Built for Android: Media Session (notification and headset controls), Screen Wake Lock while playing, Picture-in-Picture, persistent Fit/Fill (`Z` or long-press the video), muted autoplay with tap-to-unmute, swipe gestures for channel/volume/double-tap/zoom, a Sleep timer (Off / 15 / 30 / 60 / 90 min from More options) that pauses playback and survives reloads, a hideable sidebar (rail on desktop, drawer or sheet on phones and tablets), and screen-reader announcements on channel change
+- Prev / next / shuffle and a visible mute toggle in the control bar. Keyboard: `Space` play-pause, `←`/`→` or `J`/`K` step channels, `↑`/`↓` volume, `M` mute, `F` fullscreen, `P` PiP, `Z` Fit/Fill, `Ctrl/Cmd+B` sidebar, `?` help
+- Everything persists across restarts: theme, view (grid/list), sort, sidebar, logos, gestures, proxy, auto-skip, shuffle, volume/mute, fit mode, sleep timer deadline, favorites, hidden and collapsed groups, playlist history. The last fetched playlist reloads on its own and resumes at its last channel, plus the playback position for VOD
 - Five themes: Default, Greenit, Bluney, Yellen, Mono. The choice persists, and a drift test guards the theme list the same way CalculaHTML does
 - Export the loaded playlist back to `.m3u`
 - The Sample button loads two public single-rendition test streams, so there is something to try right away
@@ -49,7 +50,7 @@ Or open `index.html` directly. File loading and drag and drop work from `file://
 ## Develop
 
 ```bash
-make check        # node --check + inline-sync assertions + theme drift + 347 tests
+make check        # node --check + inline-sync assertions + theme drift + 365 tests
 make sync         # re-inline css/styles.css and js/app.js into index.html
 make sync-js      # only the JS half
 make sync-size    # only the CSS half

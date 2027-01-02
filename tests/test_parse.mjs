@@ -6,8 +6,8 @@ const src = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 const cut = src.indexOf("// ---------- state ----------");
 if (cut < 0) throw new Error("parse section not found");
 const code = src.slice(0, cut);
-const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
-const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
+const fn = new Function(code + "\nreturn { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition };");
+const { parseM3U, parseExtinf, guessName, groupEntries, exportM3U, isDashUrl, isHlsUrl, isMpegtsUrl, isFlvUrl, isDirectMediaUrl, channelNo, streamFormat, streamVodLabel, sleepRemainingMs, formatSleepLeft, isHlsKeyLoadFailure, isHlsDrmFailure, isDashDrmFailure, proxyChain, isProxiedUrl, isIpLiteralUrl, resolveUrl, safeLogoSrc, logoInitials, qualitySelection, qualityOptionLabel, formatClock, resumeTargetFor, shouldSavePosition } = fn();
 
 function mkEntry(name, group) { return { name, url: "https://x/" + encodeURIComponent(name) + ".m3u8", group: group || "", logo: "", tvgId: "", duration: "-1" }; }
 
@@ -502,6 +502,35 @@ const msBody = src.slice(msStart, stepStart);
 check("watchdog + wake lock outside mediaSession guard", pbBody.includes("startWatchdog();") && pbBody.includes("acquireWakeLock();") && !msBody.includes("startWatchdog") && !msBody.includes("acquireWakeLock"));
 check("resume wiring outside mediaSession guard", pbBody.includes("maybeResumePosition") && pbBody.includes("saveLastPosition(els.video.currentTime, els.video.duration);") && pbBody.includes("clearLastPositionForCurrent") && !msBody.includes("maybeResumePosition") && !msBody.includes("saveLastPosition"));
 check("boot calls setupPlaybackEvents", src.includes("setupPlaybackEvents();\nsetupMediaSession();"));
+
+// ---- v2.0 overhaul: channel numbers, stream badges, fit mode, sleep timer, buffering ----
+const chnoParsed = parseM3U('#EXTM3U\n#EXTINF:-1 tvg-chno="7" group-title="News",Seven\nhttps://x/7.m3u8\n#EXTINF:-1 ch-number="12",Twelve\nhttps://x/12.m3u8\n#EXTINF:-1,Plain\nhttps://x/p.m3u8');
+check("tvg-chno parsed", chnoParsed[0].chno === "7");
+check("ch-number alias parsed", chnoParsed[1].chno === "12");
+check("missing channel number empty", chnoParsed[2].chno === "");
+check("channelNo explicit, leading zero and index fallback", channelNo(chnoParsed[0], 0) === "7" && channelNo({ chno: "007" }, 3) === "007" && channelNo({}, 4) === "5");
+const chnoExport = exportM3U(chnoParsed);
+check("export keeps tvg-chno", chnoExport.includes('tvg-chno="7"') && parseM3U(chnoExport)[0].chno === "7");
+const chnoFixture = [
+  { name: "B5", group: "B", chno: "5", url: "https://x/b5.m3u8", duration: "-1" },
+  { name: "A2", group: "A", chno: "2", url: "https://x/a2.m3u8", duration: "900" },
+  { name: "B-", group: "B", chno: "", url: "https://x/b-.m3u8", duration: "-1" },
+  { name: "A1", group: "A", chno: "1", url: "https://x/a1.m3u8", duration: "-1" }
+];
+const byNumber = groupEntries(chnoFixture, "number");
+check("sort by channel number groups and rows", byNumber.map(([g]) => g).join() === "A,B" && byNumber[0][1].map((e) => e.chno).join() === "1,2" && byNumber[1][1][0].chno === "5" && byNumber[1][1][1].chno === "");
+check("sort number option in shell + js", shellSrc.includes('<option value="number">Channel number</option>') && src.includes('"reverse", "number"].includes(mode)'));
+check("channel numbers rendered + searchable", src.includes('class="chan-no"') && src.includes("channelNo(e, idx)") && src.includes("channelNo(e, indexOf.get(e))"));
+check("stream format + VOD helpers", streamFormat("https://x/a.m3u8") === "HLS" && streamFormat("https://x/a.mpd") === "DASH" && streamFormat("https://x/a.ts") === "MPEG-TS" && streamFormat("https://x/a.flv") === "FLV" && streamFormat("https://x/a.mp4") === "MEDIA" && streamFormat("https://x/stream?id=1") === "STREAM" && streamVodLabel({ duration: "600" }) === "VOD" && streamVodLabel({ duration: "-1" }) === "LIVE");
+check("format badge wired in controls", shellSrc.includes('id="now-kind"') && src.includes('els.nowKind.textContent = streamFormat(e.url, e) + " · " + streamVodLabel(e);'));
+check("fit mode persisted, prepaint and keyboard", src.includes('storageGet("m3u-fit", "contain")') && src.includes('storageSet("m3u-fit", state.fitMode)') && shellSrc.includes('localStorage.getItem("m3u-fit")') && shellSrc.includes('id="fit-btn"') && src.includes('ev.key === "z" || ev.key === "Z"') && cssSrc.includes('[data-fit="cover"] #player{object-fit:cover}') && src.includes('function applyFitMode(mode, opts)') && src.includes('applyFitMode(state.fitMode, { silent: true });'));
+check("fit button label + aria sync", src.includes('els.fitBtn.textContent = state.fitMode === "cover" ? "⛶ Fill" : "⛶ Fit";') && src.includes('els.fitBtn.setAttribute("aria-pressed"'));
+check("sleep helpers", sleepRemainingMs(1000, 400) === 600 && sleepRemainingMs(1000, 1200) === 0 && formatSleepLeft(45 * 60000) === "45m" && formatSleepLeft(90 * 60000) === "1h 30m" && formatSleepLeft(0) === "");
+check("sleep timer persisted + select wired", src.includes('storageGet("m3u-sleep-until"') && src.includes('storageSet("m3u-sleep-until"') && src.includes('id="more-sleep"') && src.includes('elx.id === "more-sleep"') && src.includes("applySleepTimer(v)") && shellSrc.includes('id="sleep-chip"'));
+check("sleep timer arms on boot and pauses at expiry", src.includes("armSleepTimer();") && src.includes('setStatus("Sleep timer ended — playback paused", true);') && src.includes('els.video.pause();'));
+check("buffering spinner wired", shellSrc.includes('id="buffering"') && cssSrc.includes("#stage.loading .buffering{display:flex}") && src.includes('els.stage.classList.add("loading")') && src.includes('addEventListener("waiting"') && src.includes('addEventListener("playing", () => {\n    els.stage.classList.remove("loading");'));
+check("volume slider in controls synced", shellSrc.includes('id="vol-slider"') && src.includes('els.volSlider.addEventListener("input"') && src.includes('els.volSlider.value = String(Math.round(vol * 100))'));
+check("empty-state quick actions", ["empty-open", "empty-sample", "empty-paste"].every((id) => shellSrc.includes('id="' + id + '"')) && src.includes('emptyOpen.addEventListener("click"') && src.includes('emptySample.addEventListener("click"') && src.includes('emptyPaste.addEventListener("click"'));
 
 // ---- DOM-stub boot smoke: run the whole app top-level headlessly, once
 // in a Safari/Firefox-class browser (no navigator.mediaSession) and once
